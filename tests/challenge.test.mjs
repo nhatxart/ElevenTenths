@@ -1,0 +1,375 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  challengeFor, planRounds, resolveChallenge, resolveSlots, resolveCandidate, RedFlagError,
+  lapTime, formatLap, shareText, encodeChallenge, TRACKS, GROUPS, TIERS, RECIPES, judge,
+} from '../src/engine/index.mjs';
+
+// ---------- fakes ----------
+const DIFFS = ['easy', 'mid', 'deep'];
+
+function answers(n, prefix = 'Ans') {
+  return Array.from({ length: n }, (_, i) => ({ answer: `${prefix} Number${i}`, wiki: `${prefix} ${i}` }));
+}
+
+function mkRecipe(id, group, difficulty, resolve = async () => answers(12, id), extra = {}) {
+  return {
+    id, group, series: 'Test', difficulty,
+    params: (rng) => ({ k: rng.int(1000) }),
+    prompt: (p) => `Name a thing for ${id} #${p.k}`,
+    resolve,
+    ...extra,
+  };
+}
+
+// Two recipes per group × difficulty.
+const FULL = GROUPS.flatMap((g) => DIFFS.flatMap((d) => [mkRecipe(`${g}-${d}-a`, g, d), mkRecipe(`${g}-${d}-b`, g, d)]));
+
+function fakeSrc({ views, failPageviews = false, failSummaries = false } = {}) {
+  const calls = { pageviews: [], summaries: [] };
+  return {
+    calls,
+    wiki: {
+      async pageviews(titles) {
+        calls.pageviews.push([...titles]);
+        if (failPageviews) throw new Error('pageviews down');
+        return new Map([...titles].map((t) => [t, views ? views(t) : 1000 - Number(/(\d+)$/.exec(t)?.[1] ?? 0)]));
+      },
+      async summaries(titles) {
+        calls.summaries.push([...titles]);
+        if (failSummaries) throw new Error('summaries down');
+        return new Map([...titles].map((t) => [t, `${t} is a thing. It is great.`]));
+      },
+    },
+  };
+}
+
+const custom = (over) => challengeFor({ code: encodeChallenge({ kind: 'custom', seed: 12345, groups: ['open-wheel'], mix: [3, 0, 0], rounds: 3, timer: 25, ...over }) });
+const shape = (plan) => plan.map((s) => ({ slot: s.slot, d: s.difficulty, g: s.group, c: s.candidates.map((c) => `${c.recipe.id}|${c.prompt}`) }));
+
+// ---------- challengeFor ----------
+test('challengeFor date gives daily code, seed and a track', () => {
+  const ch = challengeFor({ date: '2026-12-11' });
+  assert.equal(ch.code, 'd.2026-12-11');
+  assert.equal(ch.settings.kind, 'daily');
+  assert.equal(ch.seed, ch.settings.seed);
+  assert.ok(TRACKS.includes(ch.track));
+  assert.deepEqual(challengeFor({ date: '2026-12-11' }), ch);
+});
+
+test('challengeFor defaults to the current UTC date', () => {
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(challengeFor().code, `d.${today}`);
+  assert.equal(challengeFor({}).code, `d.${today}`);
+});
+
+test('challengeFor accepts codes and URLs, rejects junk', () => {
+  const code = encodeChallenge({ kind: 'custom', seed: 99, groups: ['rally', 'endurance'], mix: [1, 1, 1], rounds: 3, timer: 15 });
+  assert.equal(challengeFor({ code }).code, code);
+  assert.equal(challengeFor({ code: `https://x.io/#c=${code}` }).code, code);
+  assert.equal(challengeFor({ code: 'https://x.io/#d=2026-12-11' }).code, 'd.2026-12-11');
+  assert.equal(challengeFor({ code: 'nope' }), null);
+  assert.equal(challengeFor({ code: 'd.2026-12-11~TmhhdA~0123456' }), null);
+  assert.equal(challengeFor({ date: '2026-02-30' }), null);
+});
+
+// ---------- planRounds ----------
+test('same date gives identical plans; different dates differ', () => {
+  const a = planRounds(challengeFor({ date: '2026-12-11' }), FULL);
+  const b = planRounds(challengeFor({ date: '2026-12-11' }), FULL);
+  const c = planRounds(challengeFor({ date: '2026-12-12' }), FULL);
+  assert.deepEqual(shape(a), shape(b));
+  assert.notDeepEqual(shape(a), shape(c));
+});
+
+test('plan order does not depend on registry order', () => {
+  const ch = challengeFor({ date: '2026-12-11' });
+  assert.deepEqual(shape(planRounds(ch, FULL)), shape(planRounds(ch, [...FULL].reverse())));
+});
+
+test('slots are ordered easy→deep with distinct groups and matching first candidates', () => {
+  const plan = planRounds(challengeFor({ date: '2026-12-11' }), FULL);
+  assert.equal(plan.length, 7);
+  assert.deepEqual(plan.map((s) => s.difficulty), ['easy', 'easy', 'mid', 'mid', 'mid', 'deep', 'deep']);
+  assert.deepEqual(plan.map((s) => s.slot), [0, 1, 2, 3, 4, 5, 6]);
+  assert.equal(new Set(plan.map((s) => s.group)).size, 7);
+  for (const s of plan) {
+    const first = s.candidates[0].recipe;
+    assert.equal(first.group, s.group);
+    assert.equal(first.difficulty, s.difficulty);
+    assert.equal(s.candidates[1].recipe.group, s.group);
+    assert.equal(s.candidates[1].recipe.difficulty, s.difficulty);
+  }
+});
+
+test('candidate order: same group+difficulty, same group, then other groups same difficulty', () => {
+  const plan = planRounds(challengeFor({ date: '2026-12-11' }), FULL);
+  for (const s of plan) {
+    const c = s.candidates.map((x) => x.recipe);
+    const ids = c.map((r) => r.id);
+    assert.equal(new Set(ids).size, ids.length, 'no duplicate ids');
+    assert.ok(c.slice(0, 2).every((r) => r.group === s.group && r.difficulty === s.difficulty));
+    assert.ok(c.slice(2, 6).every((r) => r.group === s.group && r.difficulty !== s.difficulty));
+    assert.ok(c.slice(6).every((r) => r.group !== s.group && r.difficulty === s.difficulty));
+    assert.equal(c.length, 6 + 7 * 2);
+  }
+});
+
+test('groups are reused only when rounds exceed groups', () => {
+  const ch = custom({ groups: ['open-wheel', 'rally'], mix: [2, 2, 1], rounds: 5 });
+  const gs = planRounds(ch, FULL).map((s) => s.group);
+  assert.equal(new Set(gs.slice(0, 2)).size, 2);
+  assert.ok(gs.every((g) => g === 'open-wheel' || g === 'rally'));
+});
+
+test('params use rng seeded by (seed, slot, recipe id)', () => {
+  const seen = [];
+  const r = mkRecipe('spy', 'open-wheel', 'easy', undefined, { params: (rng) => { seen.push(rng.next()); return { k: 1 }; } });
+  const ch = custom({});
+  planRounds(ch, [r]);
+  planRounds(ch, [r]);
+  assert.equal(seen.length, 6);
+  assert.deepEqual(seen.slice(0, 3), seen.slice(3));
+  assert.equal(new Set(seen.slice(0, 3)).size, 3);
+});
+
+test('a recipe whose params/prompt throws is dropped from candidates', () => {
+  const bad = mkRecipe('bad', 'open-wheel', 'easy', undefined, { prompt: () => { throw new Error('x'); } });
+  const plan = planRounds(custom({}), [bad, mkRecipe('ok', 'open-wheel', 'easy')]);
+  assert.deepEqual(plan[0].candidates.map((c) => c.recipe.id), ['ok']);
+});
+
+// ---------- resolveChallenge ----------
+test('resolves every slot into a Round', async () => {
+  const ch = challengeFor({ date: '2026-12-11' });
+  assert.ok(Array.isArray(RECIPES) && RECIPES.length >= 1);
+  const rounds2 = await resolveChallenge(ch, { src: fakeSrc(), registry: FULL });
+  const plan2 = planRounds(ch, FULL);
+  rounds2.forEach((r, i) => {
+    assert.equal(r.index, i);
+    assert.equal(r.recipeId, plan2[i].candidates[0].recipe.id);
+    assert.equal(r.prompt, plan2[i].candidates[0].prompt);
+    assert.equal(r.group, plan2[i].group);
+    assert.equal(r.difficulty, plan2[i].difficulty);
+    assert.equal(r.series, 'Test');
+    assert.equal(r.answers.length, 12);
+  });
+});
+
+test('if a recipe throws or returns 3 answers, the next candidate is used', async () => {
+  const reg = [
+    mkRecipe('ow-a', 'open-wheel', 'easy', async () => { throw new Error('boom'); }),
+    mkRecipe('ow-b', 'open-wheel', 'easy', async () => answers(3)),
+    mkRecipe('ow-c', 'open-wheel', 'easy'),
+    mkRecipe('ow-d', 'open-wheel', 'easy'),
+    mkRecipe('ow-e', 'open-wheel', 'easy'),
+  ];
+  const ch = custom({ mix: [3, 0, 0] });
+  const rounds = await resolveChallenge(ch, { src: fakeSrc(), registry: reg });
+  const ids = rounds.map((r) => r.recipeId);
+  assert.equal(new Set(ids).size, 3);
+  assert.ok(ids.every((id) => ['ow-c', 'ow-d', 'ow-e'].includes(id)));
+});
+
+test('a recipe that times out falls through to the next candidate', async () => {
+  const reg = [
+    mkRecipe('slow', 'open-wheel', 'easy', () => new Promise(() => {})),
+    mkRecipe('fine', 'open-wheel', 'easy'),
+  ];
+  const ch = custom({ mix: [1, 1, 1], rounds: 3 });
+  const res = await resolveSlots(ch, { src: fakeSrc(), registry: reg, timeoutMs: 30 });
+  assert.equal(res[0].round.recipeId, 'fine');
+});
+
+test('more than 600 answers is invalid; minAnswers lowers the floor', async () => {
+  const src = fakeSrc();
+  const big = mkRecipe('big', 'open-wheel', 'easy', async () => answers(601));
+  await assert.rejects(resolveCandidate({ recipe: big, params: {}, prompt: 'x' }, src));
+  const ok600 = mkRecipe('ok600', 'open-wheel', 'easy', async () => answers(600));
+  assert.equal((await resolveCandidate({ recipe: ok600, params: {}, prompt: 'x' }, src)).answers.length, 600);
+  const few = mkRecipe('few', 'open-wheel', 'easy', async () => answers(5), { minAnswers: 5 });
+  assert.equal((await resolveCandidate({ recipe: few, params: {}, prompt: 'x' }, src)).answers.length, 5);
+  const seven = mkRecipe('seven', 'open-wheel', 'easy', async () => answers(7));
+  await assert.rejects(resolveCandidate({ recipe: seven, params: {}, prompt: 'x' }, src));
+});
+
+test('all candidates failing → RedFlagError with slot', async () => {
+  const reg = [mkRecipe('ow-a', 'open-wheel', 'easy', async () => answers(2))];
+  const ch = custom({ mix: [3, 0, 0] });
+  await assert.rejects(resolveChallenge(ch, { src: fakeSrc(), registry: reg }), (e) => {
+    assert.ok(e instanceof RedFlagError);
+    assert.equal(e.slot, 0);
+    return true;
+  });
+});
+
+test('no candidates at all → RedFlagError', async () => {
+  await assert.rejects(resolveChallenge(custom({}), { src: fakeSrc(), registry: [] }), RedFlagError);
+});
+
+test('at most 6 candidates are tried per slot', async () => {
+  let tried = 0;
+  const reg = Array.from({ length: 10 }, (_, i) => mkRecipe(`r${i}`, 'open-wheel', 'easy', async () => { tried++; return answers(1); }));
+  const ch = custom({ mix: [3, 0, 0] });
+  const res = await resolveSlots(ch, { src: fakeSrc(), registry: reg });
+  assert.equal(tried, 18);
+  assert.ok(res.every((s) => !s.ok && s.error instanceof RedFlagError));
+  assert.deepEqual(res.map((s) => s.error.slot), [0, 1, 2]);
+});
+
+test('a recipe is used by at most one slot; the lower slot wins, deterministically', async () => {
+  // Higher slots finish first: the result must not depend on timing.
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reg = ['x', 'y'].map((id) => mkRecipe(id, 'open-wheel', 'easy', async (p) => { await delay(p.k % 7); return answers(10, id); }));
+  const ch = custom({ mix: [3, 0, 0] });
+  const runs = [];
+  for (let i = 0; i < 3; i++) runs.push(await resolveSlots(ch, { src: fakeSrc(), registry: reg }));
+  const sig = runs.map((r) => r.map((s) => (s.ok ? s.round.recipeId : 'RED')).join(','));
+  assert.equal(new Set(sig).size, 1);
+  const parts = sig[0].split(',');
+  assert.equal(parts[2], 'RED');
+  assert.deepEqual(new Set(parts.slice(0, 2)), new Set(['x', 'y']));
+  await assert.rejects(resolveChallenge(ch, { src: fakeSrc(), registry: reg }), (e) => e.slot === 2);
+});
+
+test('lower slot gets its first choice even if a higher slot resolved it first', async () => {
+  const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+  const ch = custom({ mix: [2, 0, 1] });
+  const base = ['a', 'b'].map((id) => mkRecipe(id, 'open-wheel', 'easy'));
+  const plan = planRounds(ch, base);
+  const slowId = plan[0].candidates[0].recipe.id;
+  let first = true;
+  const reg = base.map((r) => ({ ...r, resolve: async () => {
+    if (r.id === slowId && first) { first = false; await delay(40); }
+    return answers(10, r.id);
+  } }));
+  const res = await resolveSlots(ch, { src: fakeSrc(), registry: reg });
+  const ids = res.map((s) => (s.ok ? s.round.recipeId : 'RED'));
+  const used = new Set();
+  const expected = plan.map((s) => {
+    const id = s.candidates.map((c) => c.recipe.id).find((x) => !used.has(x));
+    if (id) used.add(id);
+    return id ?? 'RED';
+  });
+  assert.equal(ids[0], slowId);
+  assert.deepEqual(ids, expected);
+});
+
+test('onProgress reports each finished slot', async () => {
+  const seen = [];
+  await resolveChallenge(challengeFor({ date: '2026-12-11' }), { src: fakeSrc(), registry: FULL, onProgress: (p) => seen.push(p) });
+  assert.equal(seen.length, 7);
+  assert.deepEqual(seen.map((p) => p.done).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7]);
+  assert.ok(seen.every((p) => p.total === 7 && typeof p.slot === 'number'));
+});
+
+// ---------- pipeline ----------
+const one = (raw, extra) => ({ recipe: mkRecipe('p', 'open-wheel', 'easy', async () => raw, extra), params: {}, prompt: 'Name x' });
+
+test('pipeline: dedupe by normalized answer, merge aliases, auto aliases', async () => {
+  const raw = [
+    { answer: 'Kimi Räikkönen', aliases: ['Iceman'], wiki: 'Kimi Räikkönen' },
+    { answer: 'kimi raikkonen', aliases: ['Kimi'] },
+    ...answers(9),
+  ];
+  const out = await resolveCandidate(one(raw), fakeSrc());
+  assert.equal(out.answers.length, 10);
+  const k = out.answers[0];
+  assert.equal(k.answer, 'Kimi Räikkönen');
+  assert.ok(k.aliases.includes('Iceman'));
+  assert.ok(k.aliases.includes('Kimi'));
+  assert.ok(k.aliases.includes('Räikkönen'));
+  assert.equal(new Set(k.aliases).size, k.aliases.length);
+  assert.equal(judge({ answers: out.answers }, 'raikkonen').answer.answer, 'Kimi Räikkönen');
+});
+
+test('pipeline: pageviews fill popularity, recipe popularity kept, tiers and gem assigned', async () => {
+  const raw = answers(10).map((a, i) => (i === 0 ? { ...a, popularity: 5 } : a));
+  const src = fakeSrc();
+  const out = await resolveCandidate(one(raw), src);
+  assert.equal(src.calls.pageviews.length, 1);
+  assert.ok(!src.calls.pageviews[0].includes('Ans 0'));
+  assert.equal(out.answers[0].popularity, 5);
+  assert.equal(out.answers[0].tier, 'eleven');
+  assert.equal(out.answers[1].popularity, 999);
+  assert.equal(out.answers[1].tier, 'yellow');
+  assert.ok(out.answers.every((a) => TIERS.some((t) => t.id === a.tier) && typeof a.points === 'number'));
+  assert.deepEqual(out.gem, { answer: 'Ans Number0', fact: 'Ans 0 is a thing.' });
+  assert.deepEqual(src.calls.summaries, [['Ans 0']]);
+});
+
+test('pipeline: answers without wiki or popularity stay unranked (purple)', async () => {
+  const raw = [...answers(9), { answer: 'Nobody Known' }];
+  const out = await resolveCandidate(one(raw), fakeSrc());
+  const n = out.answers.find((a) => a.answer === 'Nobody Known');
+  assert.equal(n.popularity, undefined);
+  assert.equal(n.tier, 'purple');
+});
+
+test('pipeline: pageviews failure falls back to sitelinks, else unranked', async () => {
+  const raw = answers(10).map((a, i) => (i < 5 ? { ...a, sitelinks: 50 - i } : a));
+  const out = await resolveCandidate(one(raw), fakeSrc({ failPageviews: true }));
+  assert.equal(out.answers[0].popularity, 50);
+  assert.equal(out.answers[4].popularity, 46);
+  assert.equal(out.answers[4].tier, 'eleven');
+  assert.equal(out.answers[7].popularity, undefined);
+  assert.equal(out.answers[7].tier, 'purple');
+});
+
+test('pipeline: summary failure omits the fact but keeps the gem', async () => {
+  const out = await resolveCandidate(one(answers(10)), fakeSrc({ failSummaries: true }));
+  assert.equal(out.gem.answer, 'Ans Number9');
+  assert.equal('fact' in out.gem, false);
+});
+
+test('pipeline: empty summary omits the fact', async () => {
+  const src = fakeSrc();
+  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, '']));
+  const out = await resolveCandidate(one(answers(10)), src);
+  assert.deepEqual(out.gem, { answer: 'Ans Number9' });
+});
+
+test('pipeline: non-array resolve result is a failure', async () => {
+  await assert.rejects(resolveCandidate(one(null), fakeSrc()));
+});
+
+// ---------- lap & share ----------
+test('lapTime', () => {
+  assert.equal(lapTime(700, 7, { refMs: 88000 }), 88000);
+  assert.equal(lapTime(0, 7, { refMs: 88000 }), 110000);
+  assert.equal(lapTime(350, 7, { refMs: 88000 }), 99000);
+});
+
+test('formatLap', () => {
+  assert.equal(formatLap(91204), '1:31.204');
+  assert.equal(formatLap(88000), '1:28.000');
+  assert.equal(formatLap(390000), '6:30.000');
+  assert.equal(formatLap(5007), '0:05.007');
+});
+
+test('shareText matches the spec layout', () => {
+  const ch = challengeFor({ date: '2026-12-11' });
+  const suzuka = TRACKS.find((t) => t.id === 'suzuka');
+  const tiers = ['purple', 'green', 'yellow', 'barriers', 'green', 'oversteer', 'eleven'];
+  const url = 'https://example.org/#r=abc';
+  assert.equal(
+    shareText({ challenge: ch, track: suzuka, lapMs: 91204, tiers, url }),
+    'ElevenTenths 2026-12-11 · Suzuka 1:31.204\n🟪🟩🟨💥🟩🌀✨\nhttps://example.org/#r=abc',
+  );
+  assert.equal(
+    shareText({ challenge: ch, track: suzuka, lapMs: 91204, tiers: [5, 3, 1, 0, 3, 2, 6] }),
+    'ElevenTenths 2026-12-11 · Suzuka 1:31.204\n🟪🟩🟨💥🟩🌀✨',
+  );
+  const c = custom({});
+  assert.match(shareText({ challenge: c, track: suzuka, lapMs: 91204, tiers: [0, 1, 2] }), /^ElevenTenths Challenge · Suzuka 1:31\.204\n💥🟨🌀$/);
+  assert.match(shareText({ challenge: ch, lapMs: 91204, tiers: [0] }), new RegExp(`· ${ch.track.name} 1:31\\.204`));
+});
+
+test('pipeline: gem fact drops pronunciation guides but keeps dates', async () => {
+  const src = fakeSrc();
+  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Jochen Richard Mass (German pronunciation: [ˈjɔxn̩ maːs]; 30 September 1946 – 4 May 2025) was a German racing driver. More text.']));
+  const out = await resolveCandidate(one(answers(10)), src);
+  assert.equal(out.gem.fact, 'Jochen Richard Mass (30 September 1946 – 4 May 2025) was a German racing driver.');
+  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Carlos Pace (Brazilian Portuguese pronunciation: [ʒoˈzɛ]) was a driver.']));
+  assert.equal((await resolveCandidate(one(answers(10)), src)).gem.fact, 'Carlos Pace was a driver.');
+});

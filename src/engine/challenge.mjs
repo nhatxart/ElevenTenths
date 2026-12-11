@@ -1,0 +1,292 @@
+// Challenge planning (sync, seeded) and live resolution into scored rounds.
+// Pure engine code: no DOM, no storage. `src` (from makeSources) is injected.
+import { makeRng, deriveSeed } from './rng.mjs';
+import { TIERS } from './tiers.mjs';
+import { TRACKS } from './tracks.mjs';
+import { decodeChallenge, encodeChallenge } from './codes.mjs';
+import { normalize, autoAliases } from './match.mjs';
+import { assignTiers } from './rarity.mjs';
+import { RECIPES } from './recipes/index.mjs';
+
+export const MIN_ANSWERS = 8;
+export const MAX_ANSWERS = 600;
+export const MAX_TRIES = 6; // candidates actually tried per slot before a red flag
+export const RESOLVE_TIMEOUT_MS = 30000; // per candidate, whole pipeline
+
+const DIFFS = ['easy', 'mid', 'deep'];
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+export class RedFlagError extends Error {
+  constructor(slot, cause) {
+    super(`red flag: no recipe resolved for slot ${slot}`);
+    this.name = 'RedFlagError';
+    this.slot = slot;
+    if (cause) this.cause = cause;
+  }
+}
+
+// ---------- challenge ----------
+
+export function challengeFor({ date, code } = {}) {
+  let settings;
+  if (code !== undefined && code !== null) {
+    // Daily links are `#d=YYYY-MM-DD` (a bare date, not the `d.` code form).
+    const m = typeof code === 'string' && /#d=\s*(\d{4}-\d{2}-\d{2})\s*$/.exec(code.trim());
+    settings = decodeChallenge(m ? `d.${m[1]}` : code);
+  } else settings = decodeChallenge(`d.${date ?? new Date().toISOString().slice(0, 10)}`);
+  if (!settings) return null;
+  const seed = settings.seed >>> 0;
+  return {
+    code: encodeChallenge(settings),
+    settings,
+    seed,
+    track: makeRng(deriveSeed(seed, 'track')).pick(TRACKS),
+  };
+}
+
+// ---------- planning ----------
+
+const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+function candidateFor(recipe, seed, slot) {
+  try {
+    const params = recipe.params(makeRng(deriveSeed(seed, slot, recipe.id)));
+    const prompt = recipe.prompt(params);
+    if (typeof prompt !== 'string' || !prompt.trim()) return null;
+    return { recipe, params, prompt };
+  } catch {
+    return null;
+  }
+}
+
+export function planRounds(challenge, registry = RECIPES) {
+  const { seed, settings } = challenge;
+  const recipes = [...registry].filter((r) => r && typeof r.id === 'string').sort(byId);
+  const difficulties = settings.mix.flatMap((n, i) => Array(n).fill(DIFFS[i]));
+  const groups = makeRng(deriveSeed(seed, 'groups')).shuffle(settings.groups);
+  const allowed = new Set(settings.groups);
+
+  return difficulties.map((difficulty, slot) => {
+    const group = groups[slot % groups.length];
+    const shuf = (list, tag) => makeRng(deriveSeed(seed, slot, tag)).shuffle(list);
+    const ordered = [
+      ...shuf(recipes.filter((r) => r.group === group && r.difficulty === difficulty), 'same'),
+      ...shuf(recipes.filter((r) => r.group === group && r.difficulty !== difficulty), 'group'),
+      ...shuf(recipes.filter((r) => r.group !== group && allowed.has(r.group) && r.difficulty === difficulty), 'other'),
+    ];
+    const seen = new Set();
+    const candidates = [];
+    for (const r of ordered) {
+      if (seen.has(r.id)) continue;
+      seen.add(r.id);
+      const c = candidateFor(r, seed, slot);
+      if (c) candidates.push(c);
+    }
+    return { slot, difficulty, group, candidates };
+  });
+}
+
+// ---------- one candidate: resolve + score ----------
+
+function dedupe(raw) {
+  const out = [];
+  const index = new Map();
+  for (const r of raw) {
+    if (!r || typeof r.answer !== 'string') continue;
+    const answer = r.answer.trim();
+    const key = normalize(answer);
+    if (!key) continue;
+    const aliases = Array.isArray(r.aliases) ? r.aliases.filter((a) => typeof a === 'string' && a.trim()) : [];
+    if (index.has(key)) {
+      const prev = index.get(key);
+      prev.aliases.push(...aliases);
+      continue;
+    }
+    const a = { ...r, answer, aliases: [...aliases] };
+    index.set(key, a);
+    out.push(a);
+  }
+  return out;
+}
+
+// Drop pronunciation guides from parentheticals: "X (German pronunciation: [..]; 1946 – 2025)" → "X (1946 – 2025)".
+function cleanParens(text) {
+  return text
+    .replace(/\(([^()]*)\)/g, (_, inner) => {
+      const keep = inner.split(';').map((p) => p.trim()).filter((p) => p && !/pronunciation|pronounced|\[|listen|IPA/i.test(p));
+      return keep.length ? `(${keep.join('; ')})` : '';
+    })
+    .replace(/\s+([,.;])/g, '$1')
+    .replace(/\s{2,}/g, ' ');
+}
+
+function firstSentence(text) {
+  const t = cleanParens(String(text ?? '').replace(/\s+/g, ' ').trim()).trim();
+  if (!t) return '';
+  const m = /^.*?[.!?](?=\s+[A-Z0-9"“(]|$)/.exec(t);
+  return (m ? m[0] : t).trim();
+}
+
+async function addPopularity(answers, src) {
+  const need = answers.filter((a) => !isNum(a.popularity) && a.wiki);
+  if (need.length) {
+    try {
+      const views = await src.wiki.pageviews([...new Set(need.map((a) => a.wiki))]);
+      for (const a of need) {
+        const v = views.get(a.wiki);
+        if (isNum(v)) a.popularity = v;
+      }
+    } catch {
+      for (const a of need) if (isNum(a.sitelinks)) a.popularity = a.sitelinks;
+    }
+  }
+  for (const a of answers) if (!isNum(a.popularity)) delete a.popularity;
+}
+
+/**
+ * Resolve one planned candidate into `{ answers, gem? }`, or throw.
+ * Pipeline: resolve → dedupe → size check → aliases → popularity → tiers → gem fact.
+ */
+export async function resolveCandidate({ recipe, params }, src) {
+  const raw = await recipe.resolve(params, src);
+  if (!Array.isArray(raw)) throw new TypeError(`${recipe.id}: resolve must return an array`);
+  const answers = dedupe(raw);
+  const min = Number.isInteger(recipe.minAnswers) ? recipe.minAnswers : MIN_ANSWERS;
+  if (answers.length < min || answers.length > MAX_ANSWERS) {
+    throw new RangeError(`${recipe.id}: ${answers.length} answers (need ${min}-${MAX_ANSWERS})`);
+  }
+  for (const a of answers) a.aliases = [...new Set([...a.aliases, ...autoAliases(a.answer, a.wiki)])];
+  await addPopularity(answers, src);
+
+  const tiered = assignTiers(answers);
+  const eleven = tiered.find((a) => a.tier === 'eleven');
+  let gem;
+  if (eleven) {
+    gem = { answer: eleven.answer };
+    if (eleven.wiki) {
+      try {
+        const fact = firstSentence((await src.wiki.summaries([eleven.wiki])).get(eleven.wiki));
+        if (fact) gem.fact = fact;
+      } catch { /* no fact */ }
+    }
+  }
+  return gem ? { answers: tiered, gem } : { answers: tiered };
+}
+
+function withTimeout(promise, ms) {
+  if (!(ms > 0) || ms === Infinity) return promise;
+  let timer;
+  const t = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timeout after ${ms} ms`)), ms);
+  });
+  return Promise.race([promise, t]).finally(() => clearTimeout(timer));
+}
+
+// ---------- whole challenge ----------
+
+/**
+ * Resolve every slot in parallel. Never throws for a slot; returns
+ * `[{ slot, ok:true, round } | { slot, ok:false, error:RedFlagError }]`.
+ *
+ * A recipe id is used by at most one slot. The lower slot always wins, so the
+ * outcome is the same whatever order the fetches finish in: a slot only commits
+ * to a candidate after every lower slot has settled. Candidates skipped because
+ * a lower slot took that recipe do not count toward MAX_TRIES.
+ */
+export async function resolveSlots(challenge, { src, registry = RECIPES, onProgress, timeoutMs = RESOLVE_TIMEOUT_MS, maxTries = MAX_TRIES } = {}) {
+  const plan = planRounds(challenge, registry);
+  const total = plan.length;
+  const chosen = new Array(total); // recipe id per settled slot (null on red flag)
+  const settled = [];
+  let done = 0;
+
+  const lowerTaken = (slot, id) => chosen.slice(0, slot).includes(id);
+  const lowerDone = (slot) => Promise.all(settled.slice(0, slot));
+
+  async function run(s) {
+    const failed = []; // recipe ids tried and failed
+    let lastErr;
+    const effectiveFailures = () => failed.filter((id) => !lowerTaken(s.slot, id)).length;
+    for (const c of s.candidates) {
+      if (failed.length >= maxTries) {
+        await lowerDone(s.slot);
+        if (effectiveFailures() >= maxTries) break;
+      }
+      if (lowerTaken(s.slot, c.recipe.id)) continue; // already known to be taken
+      let res;
+      try {
+        res = await withTimeout(resolveCandidate(c, src), timeoutMs);
+      } catch (e) {
+        lastErr = e;
+        failed.push(c.recipe.id);
+        continue;
+      }
+      await lowerDone(s.slot);
+      if (lowerTaken(s.slot, c.recipe.id)) continue;
+      return {
+        slot: s.slot,
+        ok: true,
+        round: {
+          index: s.slot,
+          recipeId: c.recipe.id,
+          group: c.recipe.group,
+          series: c.recipe.series,
+          difficulty: c.recipe.difficulty,
+          prompt: c.prompt,
+          answers: res.answers,
+          ...(res.gem ? { gem: res.gem } : {}),
+        },
+      };
+    }
+    await lowerDone(s.slot);
+    return { slot: s.slot, ok: false, error: new RedFlagError(s.slot, lastErr) };
+  }
+
+  for (const s of plan) {
+    settled.push(
+      run(s).then((r) => {
+        chosen[s.slot] = r.ok ? r.round.recipeId : null;
+        done += 1;
+        try {
+          onProgress?.({ slot: s.slot, done, total, ok: r.ok, recipeId: r.ok ? r.round.recipeId : undefined });
+        } catch { /* progress callbacks never break resolution */ }
+        return r;
+      }),
+    );
+  }
+  return Promise.all(settled);
+}
+
+/** Resolve all rounds, or throw RedFlagError for the lowest slot that failed. */
+export async function resolveChallenge(challenge, opts = {}) {
+  const results = await resolveSlots(challenge, opts);
+  const bad = results.find((r) => !r.ok);
+  if (bad) throw bad.error;
+  return results.map((r) => r.round);
+}
+
+// ---------- lap & share ----------
+
+export function lapTime(score, rounds, track) {
+  const max = rounds * 100;
+  const s = Math.min(Math.max(Number(score) || 0, 0), max);
+  return Math.round(track.refMs * (1 + 0.25 * (1 - (max > 0 ? s / max : 0))));
+}
+
+export function formatLap(ms) {
+  const t = Math.max(0, Math.round(ms));
+  const m = Math.floor(t / 60000);
+  const s = Math.floor((t % 60000) / 1000);
+  const milli = t % 1000;
+  return `${m}:${String(s).padStart(2, '0')}.${String(milli).padStart(3, '0')}`;
+}
+
+const tierOf = (t) => (typeof t === 'number' ? TIERS[t] : TIERS.find((x) => x.id === t));
+
+export function shareText({ challenge, track = challenge?.track, lapMs, tiers = [], url }) {
+  const label = challenge?.settings?.kind === 'daily' ? challenge.settings.date : 'Challenge';
+  const row = tiers.map((t) => tierOf(t)?.emoji ?? TIERS[0].emoji).join('');
+  const lines = [`ElevenTenths ${label} · ${track.name} ${formatLap(lapMs)}`, row];
+  if (url) lines.push(url);
+  return lines.join('\n');
+}
