@@ -43,6 +43,13 @@ export const DEFAULT_LIMITS = {
 };
 const RETRY_AFTER_CAP_MS = 5000;
 const BACKOFF_429_MS = [1000, 2000];
+// Retry-After: delta-seconds or an HTTP date. Returns ms, or null if unusable.
+function parseRetryAfter(v) {
+  const n = Number(v);
+  if (Number.isFinite(n)) return n >= 0 ? n * 1000 : null;
+  const d = Date.parse(v);
+  return Number.isFinite(d) ? Math.max(0, d - Date.now()) : null;
+}
 const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_UA, limits, sleep = realSleep } = {}) {
@@ -58,24 +65,31 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     return k ?? 'default';
   }
 
-  // Resolves once a request slot is free and its start time has come; returns a release fn.
-  async function acquire(url) {
+  function stateFor(url) {
     const key = limitKey(url);
-    const lim = { ...DEFAULT_LIMITS.default, ...lims[key] };
     let st = hosts.get(key);
-    if (!st) hosts.set(key, (st = { active: 0, nextStart: 0, q: [] }));
-    while (st.active >= Math.max(1, lim.concurrency)) await new Promise((r) => st.q.push(r));
-    st.active += 1;
-    const now = Date.now();
-    const startAt = Math.max(now, st.nextStart);
-    st.nextStart = startAt + (lim.gapMs || 0);
+    if (!st) hosts.set(key, (st = { active: 0, nextStart: 0, q: [], key }));
+    return st;
+  }
+
+  // Resolves once a request slot is free and its start time has come; returns a release fn.
+  // Waiters are served FIFO: a released slot is handed straight to the next in line.
+  // `skipWait` is for a retry that already slept its own back-off.
+  async function acquire(url, { skipWait = false } = {}) {
+    const st = stateFor(url);
+    const lim = { ...DEFAULT_LIMITS.default, ...lims[st.key] };
+    if (st.active < Math.max(1, lim.concurrency)) st.active += 1;
+    else await new Promise((r) => st.q.push(r)); // slot is transferred by release()
     let released = false;
     const release = () => {
       if (released) return;
       released = true;
-      st.active -= 1;
-      st.q.shift()?.();
+      const next = st.q.shift();
+      if (next) next(); else st.active -= 1;
     };
+    const now = Date.now();
+    const startAt = skipWait ? now : Math.max(now, st.nextStart);
+    st.nextStart = Math.max(st.nextStart, startAt + (lim.gapMs || 0));
     try {
       if (startAt > now) await sleep(startAt - now);
     } catch (e) { release(); throw e; }
@@ -106,8 +120,9 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
         const err = Object.assign(new SourceError(`HTTP ${res.status}: ${url}`, { source, url, status: res.status }),
           { retryable: res.status === 429 || res.status >= 500 });
         if (res.status === 429) {
-          const ra = Number(res.headers?.get?.('retry-after'));
-          if (Number.isFinite(ra) && ra >= 0 && res.headers.get('retry-after') !== '') err.retryAfterMs = Math.min(ra * 1000, RETRY_AFTER_CAP_MS);
+          const raw = res.headers?.get?.('retry-after');
+          const ms = raw == null || String(raw).trim() === '' ? null : parseRetryAfter(String(raw).trim());
+          if (ms != null) err.retryAfterMs = Math.min(ms, RETRY_AFTER_CAP_MS);
         }
         throw err;
       }
@@ -117,8 +132,8 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     } finally { clearTimeout(timer); }
   }
 
-  async function queuedAttempt(url, headers) {
-    const release = await acquire(url);
+  async function queuedAttempt(url, headers, opts) {
+    const release = await acquire(url, opts);
     try { return await attempt(url, headers); } finally { release(); }
   }
 
@@ -126,15 +141,20 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     const h = headersFor(url, headers);
     let retried = false;
     let n429 = 0;
+    let after429 = false;
     for (;;) {
       try {
-        return await queuedAttempt(url, h);
+        return await queuedAttempt(url, h, { skipWait: after429 });
       } catch (e) {
         if (!(e instanceof SourceError) || !e.retryable) throw e;
         if (e.status === 429) {
           if (n429 >= BACKOFF_429_MS.length) throw e;
           const wait = e.retryAfterMs ?? BACKOFF_429_MS[n429];
           n429 += 1;
+          // Make every other queued request to this host back off too.
+          const st = stateFor(url);
+          st.nextStart = Math.max(st.nextStart, Date.now() + wait);
+          after429 = true;
           await sleep(wait);
           continue;
         }

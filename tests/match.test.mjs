@@ -89,11 +89,10 @@ test('autoAliases: prefix and suffix stripping', () => {
   assert.ok(!autoAliases('Spa Circuit').includes('Spa'));
 });
 
-test('normalize source uses escaped combining range', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const src = await readFile(new URL('../src/engine/match.mjs', import.meta.url), 'utf8');
-  assert.ok(/\[\\u0300-\\u036f\]/i.test(src));
-  assert.ok(!/[̀-ͯ]/.test(src));
+test('normalize strips combining marks and handles decomposed input', () => {
+  assert.equal(normalize('Raikk\u00f6nen'), 'raikkonen');
+  assert.equal(normalize('Pe\u0301rez'), 'perez');
+  assert.equal(normalize('\u00c5land'), 'aland');
 });
 
 test('fuzzy tie-break: lowest distance first, then popularity', () => {
@@ -123,4 +122,32 @@ test('autoAliases: subtitle separators', () => {
   assert.ok(!n.includes('Need for Speed'));
   assert.ok(autoAliases('Forza Horizon 4 - Ultimate Edition').includes('Forza Horizon 4'));
   assert.ok(!autoAliases('Racing: Something Long Here').includes('Racing'));
+});
+
+test('autoAliases: subtitle rest alias and bare-title rules', () => {
+  const mw = autoAliases('Need for Speed: Most Wanted');
+  assert.ok(mw.includes('Most Wanted'));
+  const r = { answers: [
+    { answer: 'Need for Speed: Most Wanted', aliases: autoAliases('Need for Speed: Most Wanted'), tier: 'green', points: 30 },
+    { answer: 'Need for Speed: Rivals', aliases: autoAliases('Need for Speed: Rivals'), tier: 'green', points: 30 },
+  ] };
+  assert.equal(judge(r, 'Most Wanted').answer.answer, 'Need for Speed: Most Wanted');
+  for (const t of ['Carbon', 'Rivals', 'Heat', 'Payback']) {
+    assert.ok(!autoAliases(`Need for Speed: ${t}`).includes('Need for Speed'), t);
+    assert.ok(autoAliases(`Need for Speed: ${t}`).includes(t) || normalize(t).length < 4, t);
+  }
+  assert.ok(autoAliases('Gran Turismo 3: A-Spec').includes('Gran Turismo 3'));
+  assert.ok(autoAliases('Gran Turismo IV: Prologue').includes('Gran Turismo IV'));
+  assert.ok(autoAliases('Forza Horizon 4 - Ultimate Edition').includes('Forza Horizon 4'));
+});
+
+test('autoAliases: generic remainders, digits and new stop words', () => {
+  assert.ok(!autoAliases('Grand Prix Circuit').includes('Grand Prix'));
+  assert.ok(!autoAliases('Circuit Racing').includes('Racing'));
+  assert.ok(!autoAliases('F1 2021').includes('2021'));
+  for (const w of ['Package', 'Engineering', 'Climb', 'Hill', 'Simulator', 'Point']) {
+    assert.ok(!autoAliases(`Something ${w}`).includes(w), w);
+  }
+  assert.ok(autoAliases('Daytona International Speedway').includes('Daytona'));
+  assert.ok(autoAliases('Watkins Glen International').includes('Watkins Glen'));
 });

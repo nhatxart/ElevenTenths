@@ -129,6 +129,8 @@ function cleanParens(text) {
 
 const ABBREV = new Set(['jr', 'sr', 'st', 'mt', 'vs', 'no']);
 
+// Trade-off: a full stop after a single capital letter is treated as an initial ("J. Smith"),
+// so a sentence that genuinely ends in one ("... Plan B. Next ...") is not split there.
 function firstSentence(text) {
   const t = cleanParens(String(text ?? '').replace(/\s+/g, ' ').trim()).trim();
   if (!t) return '';
@@ -142,6 +144,46 @@ function firstSentence(text) {
     return t.slice(0, m.index + 1).trim();
   }
   return t;
+}
+
+// Wrap the injected sources so that every call fails once `signal` aborts. A timed-out
+// recipe then cannot keep issuing sequential requests or hold throttled host slots.
+function guardSrc(obj, signal) {
+  if (!signal || obj === null || typeof obj !== 'object') return obj;
+  const out = Array.isArray(obj) ? [] : {};
+  for (const k of Object.keys(obj)) {
+    const v = obj[k];
+    if (typeof v === 'function') {
+      out[k] = (...args) => {
+        if (signal.aborted) throw new Error('cancelled');
+        return v.apply(obj, args);
+      };
+    } else if (v && typeof v === 'object' && !(v instanceof Map) && !(v instanceof Set)) out[k] = guardSrc(v, signal);
+    else out[k] = v;
+  }
+  return out;
+}
+
+// Add auto aliases, dropping any that more than one answer would claim (or that equal
+// another answer's name). Recipe-supplied aliases are never touched.
+function addAutoAliases(answers) {
+  const names = answers.map((a) => normalize(a.answer));
+  const autos = answers.map((a, i) => {
+    const own = new Set([names[i], ...a.aliases.map(normalize)]);
+    return autoAliases(a.answer, a.wiki).filter((x) => !own.has(normalize(x)));
+  });
+  const claims = new Map();
+  autos.forEach((list, i) => {
+    for (const k of new Set(list.map(normalize))) claims.set(k, (claims.get(k) ?? new Set()).add(i));
+  });
+  const nameSet = new Set(names);
+  answers.forEach((a, i) => {
+    const keep = autos[i].filter((x) => {
+      const k = normalize(x);
+      return claims.get(k).size < 2 && !nameSet.has(k);
+    });
+    a.aliases = [...new Set([...a.aliases, ...keep])];
+  });
 }
 
 async function addPopularity(answers, src) {
@@ -166,7 +208,8 @@ async function addPopularity(answers, src) {
  */
 export async function resolveCandidate({ recipe, params }, src, { signal } = {}) {
   const stop = () => { if (signal?.aborted) throw new Error('cancelled'); };
-  const raw = await recipe.resolve(params, src);
+  const guarded = guardSrc(src, signal);
+  const raw = await recipe.resolve(params, guarded);
   stop();
   if (!Array.isArray(raw)) throw new TypeError(`${recipe.id}: resolve must return an array`);
   const answers = dedupe(raw);
@@ -174,8 +217,8 @@ export async function resolveCandidate({ recipe, params }, src, { signal } = {})
   if (answers.length < min || answers.length > MAX_ANSWERS) {
     throw new RangeError(`${recipe.id}: ${answers.length} answers (need ${min}-${MAX_ANSWERS})`);
   }
-  for (const a of answers) a.aliases = [...new Set([...a.aliases, ...autoAliases(a.answer, a.wiki)])];
-  await addPopularity(answers, src);
+  addAutoAliases(answers);
+  await addPopularity(answers, guarded);
   stop();
 
   const tiered = assignTiers(answers);
@@ -185,7 +228,7 @@ export async function resolveCandidate({ recipe, params }, src, { signal } = {})
     gem = { answer: eleven.answer };
     if (eleven.wiki) {
       try {
-        const fact = firstSentence((await src.wiki.summaries([eleven.wiki])).get(eleven.wiki));
+        const fact = firstSentence((await guarded.wiki.summaries([eleven.wiki])).get(eleven.wiki));
         if (fact) gem.fact = fact;
       } catch { /* no fact */ }
     }

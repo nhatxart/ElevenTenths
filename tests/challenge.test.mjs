@@ -429,3 +429,49 @@ test('a timed-out candidate leaves no dangling work that touches the sources lat
   assert.ok(!src.calls.pageviews.some((b) => b.some((t) => t.startsWith('Slow'))));
   assert.ok(!src.calls.summaries.some((b) => b.some((t) => t.startsWith('Slow'))));
 });
+
+test('a timed-out recipe cannot keep issuing sequential source calls', async () => {
+  const src = fakeSrc();
+  let issued = 0;
+  const slow = mkRecipe('slow', 'open-wheel', 'easy', async (params, s) => {
+    for (let i = 0; i < 30; i++) {
+      issued += 1;
+      await s.wiki.summaries([`Slow ${i}`]);
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    return answers(12, 'Slow');
+  });
+  const reg = [slow, mkRecipe('fine', 'open-wheel', 'easy')];
+  const res = await resolveSlots(custom({ mix: [1, 1, 1], rounds: 3 }), { src, registry: reg, timeoutMs: 25 });
+  assert.equal(res[0].round.recipeId, 'fine');
+  await new Promise((r) => setTimeout(r, 20));
+  const atTimeout = issued;
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(issued, atTimeout);
+  assert.ok(issued < 30);
+});
+
+test('ambiguous auto aliases are dropped; recipe aliases stay', async () => {
+  const src = fakeSrc();
+  const raw = [
+    { answer: 'Need for Speed: Carbon', aliases: ['NFS'] },
+    { answer: 'Need for Speed: Rivals', aliases: ['NFS'] },
+    ...answers(8),
+  ];
+  const out = await resolveCandidate(one(raw), src);
+  const a = (n) => out.answers.find((x) => x.answer === n);
+  assert.ok(a('Need for Speed: Carbon').aliases.includes('NFS'));
+  assert.ok(a('Need for Speed: Carbon').aliases.includes('Carbon'));
+  const raw2 = [{ answer: 'Max Verstappen' }, { answer: 'Jos Verstappen' }, ...answers(8)];
+  const o2 = await resolveCandidate(one(raw2), src);
+  assert.ok(!o2.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
+  assert.ok(!o2.answers.find((x) => x.answer === 'Jos Verstappen').aliases.includes('Verstappen'));
+  const o3 = await resolveCandidate(one([{ answer: 'Max Verstappen', aliases: ['Verstappen'] }, { answer: 'Jos Verstappen' }, ...answers(8)]), src);
+  assert.ok(o3.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
+});
+
+test('firstSentence trade-off: a sentence ending in a single capital is not split there', async () => {
+  const src = fakeSrc();
+  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'It was Plan B. Then it ended. Done.']));
+  assert.equal((await resolveCandidate(one(answers(10)), src)).gem.fact, 'It was Plan B. Then it ended.');
+});

@@ -246,3 +246,39 @@ test('jolpica path splits on the first ? only', async () => {
   await s.jolpica('2020/results?a=1?b=2');
   assert.ok(f.calls[0].url.endsWith('2020/results.json?limit=100&a=1?b=2'), f.calls[0].url);
 });
+
+test('real Response 429 without Retry-After backs off exactly 1s then 2s', async () => {
+  const sleeps = [];
+  let n = 0;
+  const f = async () => (++n <= 2 ? new Response('{}', { status: 429 }) : new Response('{"ok":1}', { status: 200 }));
+  const s = makeSources({ fetch: f, env: 'node', sleep: async (ms) => { sleeps.push(ms); }, limits: { 'api.jolpi.ca': { concurrency: 1, gapMs: 0 } } });
+  assert.deepEqual(await s.json('https://api.jolpi.ca/x'), { ok: 1 });
+  assert.deepEqual(sleeps, [1000, 2000]);
+});
+
+test('real Response 429 with blank or garbage Retry-After falls back to backoff', async () => {
+  for (const v of ['', '   ', 'soon']) {
+    const sleeps = [];
+    let n = 0;
+    const f = async () => (++n === 1 ? new Response('{}', { status: 429, headers: { 'retry-after': v } }) : new Response('{}', { status: 200 }));
+    const s = makeSources({ fetch: f, env: 'node', sleep: async (ms) => { sleeps.push(ms); }, limits: { 'api.jolpi.ca': { concurrency: 1, gapMs: 0 } } });
+    await s.json('https://api.jolpi.ca/x');
+    assert.deepEqual(sleeps, [1000], JSON.stringify(v));
+  }
+});
+
+test('a 429 pushes the host start time forward for other queued requests; waiters stay FIFO', async () => {
+  const order = [];
+  const f = stub(async (url) => { order.push(url.split('/').pop()); return resp({}); });
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'api.jolpi.ca': { concurrency: 1, gapMs: 0 } } });
+  await Promise.all(['a', 'b', 'c', 'd'].map((x) => s.json(`https://api.jolpi.ca/${x}`)));
+  assert.deepEqual(order, ['a', 'b', 'c', 'd']);
+
+  const sleeps = [];
+  let n = 0;
+  const g = async () => (++n === 1 ? new Response('{}', { status: 429 }) : new Response('{}', { status: 200 }));
+  const s2 = makeSources({ fetch: g, env: 'node', sleep: async (ms) => { sleeps.push(ms); }, limits: { 'api.jolpi.ca': { concurrency: 2, gapMs: 0 } } });
+  await Promise.all([s2.json('https://api.jolpi.ca/a'), (async () => { await tick(5); return s2.json('https://api.jolpi.ca/b'); })()]);
+  // b started after the 429 on a, so it waited out the penalty (other than its own retry sleep)
+  assert.ok(sleeps.length >= 2, JSON.stringify(sleeps));
+});

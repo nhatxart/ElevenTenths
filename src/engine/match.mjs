@@ -20,12 +20,13 @@ const GENERIC = new Set([
   'motorsports', 'racing', 'race', 'races', 'rally', 'rallye', 'series', 'championship', 'cup', 'trophy',
   'team', 'games', 'game', 'edition', 'hours', 'street', 'track', 'motor', 'club', 'world', 'f1', 'gp',
   'course', 'formula', 'league', 'national', 'de', 'of', 'the', 'and',
+  'package', 'engineering', 'climb', 'hill', 'simulator', 'point',
 ]);
 
 const SUFFIXES = [
   'Motor Racing Circuit', 'International Racing Circuit', 'International Circuit', 'Racing Circuit',
   'Street Circuit', 'Grand Prix Circuit', 'Circuit', 'International Raceway', 'Motor Speedway',
-  'Raceway', 'Speedway', 'Motorsport Park', 'Autodrome',
+  'International Speedway', 'Raceway', 'Speedway', 'Motorsport Park', 'Autodrome', 'International',
 ];
 const PREFIXES = [
   'Circuit de ', 'Circuit of the ', 'Circuit ', 'Autódromo Internacional ', 'Autodromo Internazionale ',
@@ -35,20 +36,29 @@ const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const SUFFIX_RE = SUFFIXES.map((x) => new RegExp(`\\s+${esc(x).replace(/ /g, '\\s+')}$`, 'i'));
 const PREFIX_RE = PREFIXES.map((x) => new RegExp(`^${esc(x).replace(/ /g, '\\s+')}`, 'i'));
 
+// A phrase is generic when every word is a stop word (or empty / all digits).
+const isGenericPhrase = (p) => String(p).split(/\s+/).filter(Boolean).every((w) => {
+  const n = normalize(w);
+  return !n || GENERIC.has(n) || /^\d+$/.test(n);
+});
+const EDITION_RE = /^(a-spec|prologue|remastered|deluxe|gold|edition|ultimate|complete|special)/i;
+const ENDS_NUMBERED = /(?:\d|\b[IVXLC]+)$/;
+
 export function autoAliases(answer, wiki) {
   const out = [];
   const base = stripParen(answer);
   const tokens = base.split(/\s+/).filter(Boolean);
   if (tokens.length > 1) {
     const last = tokens[tokens.length - 1];
-    if (last.length >= 4 && !GENERIC.has(normalize(last))) out.push(last);
+    if (last.length >= 4 && !isGenericPhrase(last)) out.push(last);
   }
+  const okAlias = (r) => normalize(r).length >= 4 && !isGenericPhrase(r);
   const addStripped = (from) => {
     for (const re of PREFIX_RE) {
-      if (re.test(from)) { const r = from.replace(re, '').trim(); if (normalize(r).length >= 4) out.push(r); break; }
+      if (re.test(from)) { const r = from.replace(re, '').trim(); if (okAlias(r)) out.push(r); break; }
     }
     for (const re of SUFFIX_RE) {
-      if (re.test(from)) { const r = from.replace(re, '').trim(); if (normalize(r).length >= 4) out.push(r); break; }
+      if (re.test(from)) { const r = from.replace(re, '').trim(); if (okAlias(r)) out.push(r); break; }
     }
   };
   addStripped(base);
@@ -57,11 +67,12 @@ export function autoAliases(answer, wiki) {
     const before = sub[1].trim();
     const rest = sub[2].trim();
     out.push(`${before} ${rest}`);
-    // Only a short or edition-like subtitle makes the bare title a safe alias
-    // (a series name such as "Need for Speed" would match many games).
-    const editionLike = rest.length < 8 || /^(a-spec|prologue|remastered|deluxe|gold|edition|ultimate|complete|special)/i.test(rest);
-    const nb = normalize(before);
-    if (editionLike && nb.length >= 4 && !GENERIC.has(nb)) out.push(before);
+    const edition = EDITION_RE.test(rest);
+    // The subtitle alone ("Most Wanted") is a useful alias unless it is just an edition tag.
+    if (!edition && okAlias(rest)) out.push(rest);
+    // A bare series name ("Need for Speed") would match many games; only allow it for
+    // edition-like subtitles or numbered titles ("Gran Turismo 3").
+    if ((edition || ENDS_NUMBERED.test(before)) && okAlias(before)) out.push(before);
   }
   if (wiki) {
     const w = stripParen(String(wiki).replace(/_/g, ' '));
