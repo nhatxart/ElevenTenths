@@ -2,7 +2,7 @@
 import { CIRCUITS, jolpica, uniqueDrivers } from './_helpers.mjs';
 
 export default {
-  id: 'f1-winner-at-circuit',
+  id: 'f1-venue-grand-prix-winner',
   group: 'open-wheel',
   series: 'F1',
   difficulty: 'easy',

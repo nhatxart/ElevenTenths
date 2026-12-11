@@ -14,8 +14,8 @@ export default {
   series: 'F1',
   difficulty: 'deep',
   params: (rng) => rng.pick(PAIRS),
-  prompt: (p) => `Name a driver who started F1 Grands Prix for both ${p.a[1]} and ${p.b[1]}`,
-  explain: (p) => `Drivers who have an F1 World Championship entry for ${p.a[1]} and for ${p.b[1]} (Jolpica).`,
+  prompt: (p) => `Name a driver who raced in F1 for both ${p.a[1]} and ${p.b[1]}`,
+  explain: (p) => `Drivers who entered a World Championship race for ${p.a[1]} and for ${p.b[1]} (Jolpica).`,
   async resolve(p, src) {
     const da = (await jolpica(src, `constructors/${p.a[0]}/drivers`))?.DriverTable?.Drivers ?? [];
     const db = (await jolpica(src, `constructors/${p.b[0]}/drivers`))?.DriverTable?.Drivers ?? [];

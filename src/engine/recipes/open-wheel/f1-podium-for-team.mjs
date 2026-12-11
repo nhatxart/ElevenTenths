@@ -3,7 +3,7 @@ import { jolpica, uniqueDrivers } from './_helpers.mjs';
 
 const TEAMS = [
   { name: 'Ferrari', ids: ['ferrari'] },
-  { name: 'McLaren', ids: ['mclaren', 'mclaren-ford'] },
+  { name: 'McLaren', ids: ['mclaren'] },
   { name: 'Williams', ids: ['williams'] },
   { name: 'Red Bull', ids: ['red_bull'] },
   { name: 'Mercedes', ids: ['mercedes'] },
