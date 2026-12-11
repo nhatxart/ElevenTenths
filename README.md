@@ -63,7 +63,9 @@ npm start        # serves http://localhost:5173/
 npm test         # runs the offline test suite
 ```
 
-Open `http://localhost:5173/`. For an offline demo with canned data, add
+Open `http://localhost:5173/`. The server listens on this computer only. To let friends
+on the same Wi-Fi play from your machine, run `npm start -- --host 0.0.0.0` (it then
+serves the game to your whole network; stop it when you are done). For an offline demo with canned data, add
 `?fixture=1` to the URL (local only, see "Deploying" below).
 
 ## For agents: the CLI
@@ -95,6 +97,8 @@ The workflow in `.github/workflows/pages.yml` runs `npm test` on every push to
 1. Push the repository to GitHub.
 2. Go to **Settings, Pages, Source: GitHub Actions**.
 3. Push to `main` (or run the workflow manually from the Actions tab).
+4. After the first deploy, the site URL appears under Settings, Pages, normally
+   `https://<owner>.github.io/<repo>/`.
 
 The workflow publishes only `index.html`, `styles.css`, `src/` and `assets/`.
 `tests/` (including the `?fixture=1` offline fixture), `cli/`, `scripts/` and `docs/`
