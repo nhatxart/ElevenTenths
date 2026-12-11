@@ -23,15 +23,18 @@ const SHORT = {
   'Circuit of the Americas': ['COTA'],
   'Autodromo Nazionale Monza': ['Monza'],
   'Circuit de Spa-Francorchamps': ['Spa'],
+  'Watkins Glen International': ['Watkins Glen'],
+  'Mount Panorama Circuit': ['Bathurst', 'Mount Panorama'],
 };
 const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 export function circuitRows(rows, src) {
   const seen = new Set();
   const out = [];
   for (const b of rows) {
-    const answer = b.itemLabel.value;
     const wiki = b.article ? src.wiki.titleFromUrl(b.article.value) : undefined;
-    if (!wiki || /^Q\d+$/.test(answer) || seen.has(wiki)) continue;
+    // Items with only a `mul` label come back as a Q-id from the label service: use the article title.
+    const answer = /^Q\d+$/.test(b.itemLabel.value) ? wiki : b.itemLabel.value;
+    if (!wiki || seen.has(wiki)) continue;
     seen.add(wiki);
     const aliases = [...(SHORT[wiki] ?? SHORT[answer] ?? [])];
     if (norm(answer) !== answer) aliases.push(norm(answer));

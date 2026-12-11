@@ -2,7 +2,9 @@
 // A locality (e.g. "Monza") is added as an alias only when it is unique across the list and is a
 // city rather than a region.
 const REGIONS = new Set(['Kent', 'Uttar Pradesh', 'Eastern Cape Province', 'Nevada', 'California', 'Ontario',
-  'Quebec', 'Florida', 'New York State', 'Styria']);
+  'Quebec', 'Florida', 'New York State', 'Styria',
+  // Cities that are not the circuit's own name (nearby city, not the circuit's town).
+  'Brussels', 'Liverpool', 'Berlin', 'Kuala Lumpur']);
 export default {
   id: 'f1-circuit-hosted-gp',
   group: 'tracks-events',

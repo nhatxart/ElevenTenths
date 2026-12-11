@@ -2,10 +2,12 @@
 // street) in a country, with an English Wikipedia article, minus anything also classed as a
 // stadium, plus the Jolpica F1 circuits of that country (catches e.g. Donington Park, which is
 // missing from the Wikidata class). Two calls in parallel. Counts verified live 2026-12-11:
-// UK ~58, Australia ~60, Canada ~56, Brazil ~25, France ~25, Italy ~22, Germany ~22, Japan ~21,
-// Spain ~20, Sweden ~17, Mexico ~13, USA ~350. Known gap: some British circuits (Thruxton)
-// have no usable Wikidata class and are not accepted.
+// UK ~58 (Snaefell Mountain Course and Tandragee 100 removed), Australia ~60, Canada ~56, Brazil ~25, France ~25, Italy ~22, Germany ~22, Japan ~21,
+// Spain ~20, Sweden ~17, Mexico ~13, USA ~350. Items with only a `mul` label (e.g. Thruxton Circuit) are
+// kept by using the Wikipedia article title.
 import { circuitRows } from './_helpers.mjs';
+// Isle of Man course (not in the UK) and a road race: not circuits in the UK.
+const NOT_UK = new Set(['Snaefell Mountain Course', 'Tandragee 100']);
 const COUNTRIES = [
   { q: 'Q145', jol: 'UK', name: 'the United Kingdom' },
   { q: 'Q408', jol: 'Australia', name: 'Australia' },
@@ -38,7 +40,7 @@ export default {
 } LIMIT 600`),
       src.jolpica('circuits').catch(() => null),
     ]);
-    const out = circuitRows(rows, src);
+    const out = circuitRows(rows, src).filter((r) => !NOT_UK.has(r.wiki) && !NOT_UK.has(r.answer));
     const have = new Set(out.map((r) => r.wiki));
     for (const c of mr?.CircuitTable?.Circuits ?? []) {
       if (c.Location?.country !== p.jol || !c.url) continue;
