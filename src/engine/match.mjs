@@ -20,7 +20,7 @@ const GENERIC = new Set([
   'motorsports', 'racing', 'race', 'races', 'rally', 'rallye', 'series', 'championship', 'cup', 'trophy',
   'team', 'games', 'game', 'edition', 'hours', 'street', 'track', 'motor', 'club', 'world', 'f1', 'gp',
   'course', 'formula', 'league', 'national', 'de', 'of', 'the', 'and',
-  'package', 'engineering', 'climb', 'hill', 'simulator', 'point',
+  'package', 'engineering', 'climb', 'simulator', 'point',
 ]);
 
 const SUFFIXES = [
@@ -42,7 +42,7 @@ const isGenericPhrase = (p) => String(p).split(/\s+/).filter(Boolean).every((w) 
   return !n || GENERIC.has(n) || /^\d+$/.test(n);
 });
 const EDITION_RE = /^(a-spec|prologue|remastered|deluxe|gold|edition|ultimate|complete|special)/i;
-const ENDS_NUMBERED = /(?:\d|\b[IVXLC]+)$/;
+const ENDS_NUMBERED = /(?:\d|\b(?:[IVXLC]{2,}|[IVX]))$/;
 
 export function autoAliases(answer, wiki) {
   const out = [];

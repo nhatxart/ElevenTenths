@@ -164,8 +164,10 @@ function guardSrc(obj, signal) {
   return out;
 }
 
-// Add auto aliases, dropping any that more than one answer would claim (or that equal
-// another answer's name). Recipe-supplied aliases are never touched.
+// Add auto aliases. A shared single-token alias (a surname) is kept: judge() resolves it to the
+// most popular answer. A shared MULTI-word auto alias ("Need for Speed") is dropped, whether the
+// other claimant got it from an auto alias, a recipe alias or its own name. Recipe aliases are
+// never dropped.
 function addAutoAliases(answers) {
   const names = answers.map((a) => normalize(a.answer));
   const autos = answers.map((a, i) => {
@@ -173,15 +175,14 @@ function addAutoAliases(answers) {
     return autoAliases(a.answer, a.wiki).filter((x) => !own.has(normalize(x)));
   });
   const claims = new Map();
-  autos.forEach((list, i) => {
-    for (const k of new Set(list.map(normalize))) claims.set(k, (claims.get(k) ?? new Set()).add(i));
-  });
-  const nameSet = new Set(names);
+  const claim = (k, i) => { if (k) claims.set(k, (claims.get(k) ?? new Set()).add(i)); };
   answers.forEach((a, i) => {
-    const keep = autos[i].filter((x) => {
-      const k = normalize(x);
-      return claims.get(k).size < 2 && !nameSet.has(k);
-    });
+    claim(names[i], i);
+    for (const x of a.aliases) claim(normalize(x), i);
+    for (const x of autos[i]) claim(normalize(x), i);
+  });
+  answers.forEach((a, i) => {
+    const keep = autos[i].filter((x) => !/\s/.test(x.trim()) || claims.get(normalize(x)).size < 2);
     a.aliases = [...new Set([...a.aliases, ...keep])];
   });
 }

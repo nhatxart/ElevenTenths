@@ -282,3 +282,18 @@ test('a 429 pushes the host start time forward for other queued requests; waiter
   // b started after the 429 on a, so it waited out the penalty (other than its own retry sleep)
   assert.ok(sleeps.length >= 2, JSON.stringify(sleeps));
 });
+
+test('429 penalty applies to the already-queued waiter (concurrency 1)', async () => {
+  const starts = {};
+  let first = true;
+  const f = async (url) => {
+    const k = url.split('/').pop();
+    (starts[k] ??= []).push(Date.now());
+    if (k === 'a' && first) { first = false; return new Response('{}', { status: 429, headers: { 'retry-after': '0.08' } }); }
+    return new Response('{}', { status: 200 });
+  };
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'api.jolpi.ca': { concurrency: 1, gapMs: 0 } } });
+  await Promise.all(['a', 'b', 'c'].map((x) => s.json(`https://api.jolpi.ca/${x}`)));
+  assert.ok(starts.b[0] - starts.a[0] >= 70, `b started ${starts.b[0] - starts.a[0]}ms after a`);
+  assert.ok(starts.c[0] - starts.a[0] >= 70);
+});

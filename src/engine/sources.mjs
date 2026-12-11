@@ -134,7 +134,17 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
 
   async function queuedAttempt(url, headers, opts) {
     const release = await acquire(url, opts);
-    try { return await attempt(url, headers); } finally { release(); }
+    try {
+      return await attempt(url, headers);
+    } catch (e) {
+      // Penalise the host before the slot is handed to the next queued request.
+      if (e instanceof SourceError && e.status === 429) {
+        const wait = e.retryAfterMs ?? BACKOFF_429_MS[Math.min(opts?.n429 ?? 0, BACKOFF_429_MS.length - 1)];
+        const st = stateFor(url);
+        st.nextStart = Math.max(st.nextStart, Date.now() + wait);
+      }
+      throw e;
+    } finally { release(); }
   }
 
   async function json(url, { headers } = {}) {
@@ -144,16 +154,13 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     let after429 = false;
     for (;;) {
       try {
-        return await queuedAttempt(url, h, { skipWait: after429 });
+        return await queuedAttempt(url, h, { skipWait: after429, n429 });
       } catch (e) {
         if (!(e instanceof SourceError) || !e.retryable) throw e;
         if (e.status === 429) {
           if (n429 >= BACKOFF_429_MS.length) throw e;
           const wait = e.retryAfterMs ?? BACKOFF_429_MS[n429];
           n429 += 1;
-          // Make every other queued request to this host back off too.
-          const st = stateFor(url);
-          st.nextStart = Math.max(st.nextStart, Date.now() + wait);
           after429 = true;
           await sleep(wait);
           continue;

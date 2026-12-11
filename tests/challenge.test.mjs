@@ -456,6 +456,8 @@ test('ambiguous auto aliases are dropped; recipe aliases stay', async () => {
   const raw = [
     { answer: 'Need for Speed: Carbon', aliases: ['NFS'] },
     { answer: 'Need for Speed: Rivals', aliases: ['NFS'] },
+    { answer: 'Need for Speed: Heat' },
+    { answer: 'Need for Speed: Payback' },
     ...answers(8),
   ];
   const out = await resolveCandidate(one(raw), src);
@@ -464,8 +466,11 @@ test('ambiguous auto aliases are dropped; recipe aliases stay', async () => {
   assert.ok(a('Need for Speed: Carbon').aliases.includes('Carbon'));
   const raw2 = [{ answer: 'Max Verstappen' }, { answer: 'Jos Verstappen' }, ...answers(8)];
   const o2 = await resolveCandidate(one(raw2), src);
-  assert.ok(!o2.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
-  assert.ok(!o2.answers.find((x) => x.answer === 'Jos Verstappen').aliases.includes('Verstappen'));
+  // single-token surnames stay shared; judge picks the most popular
+  assert.ok(o2.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
+  assert.ok(o2.answers.find((x) => x.answer === 'Jos Verstappen').aliases.includes('Verstappen'));
+  const ver = o2.answers.map((x) => ({ ...x, popularity: x.answer === 'Max Verstappen' ? 9e9 : (x.popularity ?? 0) }));
+  assert.equal(judge({ answers: ver }, 'Verstappen').answer.answer, 'Max Verstappen');
   const o3 = await resolveCandidate(one([{ answer: 'Max Verstappen', aliases: ['Verstappen'] }, { answer: 'Jos Verstappen' }, ...answers(8)]), src);
   assert.ok(o3.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
 });
@@ -474,4 +479,30 @@ test('firstSentence trade-off: a sentence ending in a single capital is not spli
   const src = fakeSrc();
   src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'It was Plan B. Then it ended. Done.']));
   assert.equal((await resolveCandidate(one(answers(10)), src)).gem.fact, 'It was Plan B. Then it ended.');
+});
+
+test('shared MULTI-word auto aliases are dropped, symmetric with recipe aliases', async () => {
+  const src = fakeSrc();
+  const out = await resolveCandidate(one([
+    { answer: 'Need for Speed: Heat' }, { answer: 'Need for Speed: Payback' },
+    { answer: 'Gran Turismo 3: A-Spec', aliases: ['Gran Turismo 3'] }, { answer: 'Gran Turismo 3: Other' },
+    ...answers(8),
+  ]), src);
+  const al = (n) => out.answers.find((x) => x.answer === n).aliases;
+  assert.ok(!al('Need for Speed: Heat').includes('Need for Speed'));
+  assert.ok(al('Need for Speed: Heat').includes('Heat'));
+  // recipe-supplied alias is kept; the other answer's identical auto alias is dropped
+  assert.ok(al('Gran Turismo 3: A-Spec').includes('Gran Turismo 3'));
+  assert.ok(!al('Gran Turismo 3: Other').includes('Gran Turismo 3'));
+});
+
+test('shared surname goes to the more popular answer (Schumacher, Hill)', async () => {
+  const src = fakeSrc({ views: (t) => (t === 'Michael Schumacher' ? 900000 : t === 'Ralf Schumacher' ? 90000 : t === 'Damon Hill' ? 500000 : t === 'Graham Hill' ? 300000 : 100 + t.length) });
+  const out = await resolveCandidate(one([
+    { answer: 'Michael Schumacher', wiki: 'Michael Schumacher' }, { answer: 'Ralf Schumacher', wiki: 'Ralf Schumacher' },
+    { answer: 'Damon Hill', wiki: 'Damon Hill' }, { answer: 'Graham Hill', wiki: 'Graham Hill' },
+    ...answers(8),
+  ]), src);
+  assert.equal(judge({ answers: out.answers }, 'Schumacher').answer.answer, 'Michael Schumacher');
+  assert.equal(judge({ answers: out.answers }, 'Hill').answer.answer, 'Damon Hill');
 });

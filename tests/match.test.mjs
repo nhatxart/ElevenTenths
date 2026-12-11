@@ -145,9 +145,19 @@ test('autoAliases: generic remainders, digits and new stop words', () => {
   assert.ok(!autoAliases('Grand Prix Circuit').includes('Grand Prix'));
   assert.ok(!autoAliases('Circuit Racing').includes('Racing'));
   assert.ok(!autoAliases('F1 2021').includes('2021'));
-  for (const w of ['Package', 'Engineering', 'Climb', 'Hill', 'Simulator', 'Point']) {
+  for (const w of ['Package', 'Engineering', 'Climb', 'Simulator', 'Point']) {
     assert.ok(!autoAliases(`Something ${w}`).includes(w), w);
   }
   assert.ok(autoAliases('Daytona International Speedway').includes('Daytona'));
   assert.ok(autoAliases('Watkins Glen International').includes('Watkins Glen'));
+});
+
+test('autoAliases: driver surnames are not stop words; Formula C is not numbered', () => {
+  assert.ok(autoAliases('Damon Hill').includes('Hill'));
+  assert.ok(autoAliases('Graham Hill').includes('Hill'));
+  assert.ok(autoAliases('Pikes Peak International Hill Climb').every((a) => a !== 'Climb' && a !== 'Hill Climb'));
+  assert.ok(!autoAliases('Formula C: Something Else').includes('Formula C'));
+  assert.ok(!autoAliases('Group C: Something Else').includes('Group C'));
+  assert.ok(autoAliases('Gran Turismo IV: Something Else').includes('Gran Turismo IV'));
+  assert.ok(autoAliases('Gran Turismo 3: Something Else').includes('Gran Turismo 3'));
 });
