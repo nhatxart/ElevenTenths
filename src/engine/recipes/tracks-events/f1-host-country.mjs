@@ -1,6 +1,6 @@
-// Countries that hosted a World Championship F1 Grand Prix (Jolpica circuits, ~34).
+// Countries that hosted a World Championship F1 Grand Prix (Jolpica circuits, ~34; one call).
 const WIKI = { UK: 'United Kingdom', USA: 'United States', UAE: 'United Arab Emirates', Korea: 'South Korea' };
-const ALIAS = { UK: ['Britain', 'Great Britain', 'England', 'UK'], USA: ['USA', 'America', 'US'], UAE: ['UAE', 'Abu Dhabi'], Korea: ['Korea'] };
+const ALIAS = { Netherlands: ['Holland'], UK: ['Britain', 'Great Britain', 'England', 'UK'], USA: ['USA', 'America', 'US'], UAE: ['UAE', 'Abu Dhabi'], Korea: ['Korea'] };
 export default {
   id: 'f1-host-country',
   group: 'tracks-events',

@@ -1,4 +1,8 @@
-// Circuits that hosted a World Championship F1 Grand Prix (Jolpica circuits, 78 verified).
+// Circuits that hosted a World Championship F1 Grand Prix (Jolpica circuits, 78 verified; one call).
+// A locality (e.g. "Monza") is added as an alias only when it is unique across the list and is a
+// city rather than a region.
+const REGIONS = new Set(['Kent', 'Uttar Pradesh', 'Eastern Cape Province', 'Nevada', 'California', 'Ontario',
+  'Quebec', 'Florida', 'New York State', 'Styria']);
 export default {
   id: 'f1-circuit-hosted-gp',
   group: 'tracks-events',
@@ -9,10 +13,16 @@ export default {
   explain: () => 'Every circuit used for a round of the F1 World Championship since 1950 (Jolpica).',
   async resolve(p, src) {
     const mr = await src.jolpica('circuits');
-    return (mr?.CircuitTable?.Circuits ?? []).map(c => ({
-      answer: c.circuitName,
-      aliases: [c.Location?.locality].filter(Boolean),
-      wiki: c.url ? src.wiki.titleFromUrl(c.url) : undefined,
-    }));
+    const list = mr?.CircuitTable?.Circuits ?? [];
+    const count = new Map();
+    for (const c of list) count.set(c.Location?.locality, (count.get(c.Location?.locality) ?? 0) + 1);
+    return list.map((c) => {
+      const loc = c.Location?.locality;
+      return {
+        answer: c.circuitName,
+        aliases: loc && count.get(loc) === 1 && !REGIONS.has(loc) ? [loc] : [],
+        wiki: c.url ? src.wiki.titleFromUrl(c.url) : undefined,
+      };
+    });
   },
 };
