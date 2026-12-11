@@ -3,7 +3,7 @@ import { jolpica, uniqueDrivers } from './_helpers.mjs';
 
 const TEAMS = [
   { name: 'Ferrari', ids: ['ferrari'] },
-  { name: 'McLaren', ids: ['mclaren'] },
+  { name: 'McLaren', ids: ['mclaren'], raw: ['mclaren-ford'] },
   { name: 'Williams', ids: ['williams'] },
   { name: 'Red Bull', ids: ['red_bull'] },
   { name: 'Mercedes', ids: ['mercedes'] },
@@ -23,6 +23,11 @@ export default {
     for (const id of p.ids) for (const pos of [1, 2, 3]) {
       const mr = await jolpica(src, `constructors/${id}/results/${pos}/drivers`);
       all.push(...(mr?.DriverTable?.Drivers ?? []));
+    }
+    // Jolpica has no per-position shortcut worth 3 calls here: one call, filtered (Bruce McLaren's 1968-70 podiums).
+    for (const id of p.raw ?? []) {
+      const mr = await jolpica(src, `constructors/${id}/results`);
+      for (const r of mr?.RaceTable?.Races ?? []) for (const x of r.Results ?? []) if (Number(x.position) <= 3 && x.Driver) all.push(x.Driver);
     }
     return uniqueDrivers(all, src);
   },

@@ -1,20 +1,6 @@
 // Shared helpers for open-wheel recipes.
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// One extra attempt after 1.5 s on 429/transient errors (the engine also backs off).
-export async function retry(fn, tries = 2) {
-  let last;
-  for (let i = 0; i < tries; i++) {
-    try { return await fn(); } catch (e) {
-      last = e;
-      if (e?.status !== 429 && !e?.retryable) throw e;
-      await sleep(1500);
-    }
-  }
-  throw last;
-}
-
-export const jolpica = (src, path) => retry(() => src.jolpica(path));
+// The engine's source layer already does 429/Retry-After backoff, so no retry here.
+export const jolpica = (src, path) => src.jolpica(path);
 
 // Jolpica driver object -> RawAnswer
 // Jolpica links a few drivers to disambiguation pages; point those at the right article.

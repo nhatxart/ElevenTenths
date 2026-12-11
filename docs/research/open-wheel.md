@@ -6,7 +6,7 @@ recipes retry with backoff (`_helpers.mjs`). OpenF1 is used by f1-penalised-driv
 | id | diff | prompt example | source / query | typical n | easy answer | gem example | caveats |
 |---|---|---|---|---|---|---|---|
 | f1-winner-for-team | easy | Name a driver who won an F1 Grand Prix for McLaren | Jolpica `constructors/{id}/results/1/drivers` | 9-40 | Lewis Hamilton | (older one-win drivers) | existing; teams with >= 8 winners only |
-| f1-venue-grand-prix-winner | easy | ...won an F1 World Championship race at Monza | `circuits/{id}/results/1/drivers` | 17-41 | Ayrton Senna | one-off winners at Monza | 10 circuits verified |
+| f1-venue-grand-prix-winner | easy | ...won an F1 World Championship race at Monza | `circuits/{id}/results/1/drivers` | 17-41 (Monaco excluded: tracks-events) | Ayrton Senna | one-off winners at Monza | 10 circuits verified |
 | f1-world-champion | easy | ...won the F1 World Drivers' Championship | Wikipedia category "Formula One World Drivers' Champions" | 36 | Lewis Hamilton | Giuseppe Farina | category is current (includes Antonelli) |
 | f1-driver-from-country | easy | Name a driver from Finland who has entered an F1 World Championship Grand Prix | category "<Demonym> Formula One drivers" | 9-100 | Kimi Raikkonen | Roelof Wunderink | includes non-qualifiers; 15 countries verified |
 | f1-pole-sitter-at-circuit | mid | ...took pole position at Suzuka (1994 onwards) | `circuits/{id}/qualifying/1` | 9-18 | Michael Schumacher | one-pole drivers | qualifying data only from 1994 |
@@ -14,7 +14,7 @@ recipes retry with backoff (`_helpers.mjs`). OpenF1 is used by f1-penalised-driv
 | f1-podium-for-team | mid | ...finished on the podium ... for Williams | `constructors/{id}/results/{1,2,3}/drivers` | 16-59 | Nigel Mansell | single-podium drivers | 3 sequential calls (McLaren-Ford dropped) |
 | f1-constructor-race-winner | mid | Name a constructor (team) that has won an F1 World Championship Grand Prix | `results/1/constructors` | 47 | Ferrari | obscure 1950s-60s winners | engine-badged entries (e.g. Lotus-Climax) are separate answers |
 | indycar-indy500-winner | mid | Name a driver who has won the Indianapolis 500 | category "Indianapolis 500 winners" | 77 | Helio Castroneves | Will Power-era / 1910s winners | category titles with "(racing driver)" are stripped |
-| f1-penalised-driver-in-season | deep | ...given a stewards' penalty in an F1 session in 2024 | OpenF1 `race_control` (1 season-wide call, `PENALTY FOR CAR n (XXX)`), Jolpica `{year}/drivers` maps code to name/wiki | 19-21 | Lewis Hamilton | Zhou/Colapinto-type one-offs | 2023-25 only; includes grid penalties and any session; messages without a 3-letter code skipped |
+| f1-penalised-driver-in-season | deep | ...given a time, drive-through or stop-go penalty in an F1 session in 2024 | OpenF1 `race_control` (1 season-wide call, `PENALTY FOR CAR n (XXX)`), Jolpica `{year}/drivers` maps code to name/wiki | 19-21 | Lewis Hamilton | Zhou/Colapinto-type one-offs | 2023-25 only; time, drive-through and stop-go penalties from any session; grid-drop penalties are not in the feed; messages without a 3-letter code skipped |
 | f1-win-from-grid-slot | deep | ...won an F1 Grand Prix after starting from P5 | `grid/{n}/results/1/drivers` | 20-36 | Lewis Hamilton | one-off winners | slots P3-P8 verified |
 | f1-driver-for-both-teams | deep | ...started F1 Grands Prix for both Ferrari and McLaren | intersection of `constructors/{id}/drivers` | 9-13 | Fernando Alonso | minor drivers | 3 pairs verified; Ferrari-Lotus_F1 had only 1 shared so dropped |
 
