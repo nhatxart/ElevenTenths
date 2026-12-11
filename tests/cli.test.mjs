@@ -5,13 +5,14 @@ import { TIER_INDEX } from '../src/engine/index.mjs';
 
 const CODE = 'c1.abc.7.111.3.0'; // 3 rounds, untimed
 
-function run(args, input = '') {
+function run(args, input = '', env = {}, delay = 0) {
   return new Promise((resolve) => {
-    const p = spawn(process.execPath, ['cli/play.mjs', ...args], { env: { ...process.env, ELEVENTENTHS_FAKE: '1' } });
+    const p = spawn(process.execPath, ['cli/play.mjs', ...args], { env: { ...process.env, ELEVENTENTHS_FAKE: '1', ...env } });
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.on('close', (status) => resolve({ status, events: out.split('\n').filter(Boolean).map((l) => JSON.parse(l)) }));
-    p.stdin.end(input);
+    if (delay) setTimeout(() => p.stdin.end(input), delay);
+    else p.stdin.end(input);
   });
 }
 
@@ -44,4 +45,20 @@ test('bad code', async () => {
   const { status, events } = await run(['--json', '--code', 'nope']);
   assert.equal(status, 2);
   assert.deepEqual(events, [{ type: 'error', kind: 'badcode' }]);
+});
+
+test('json mode has no timer even for a timed code', async () => {
+  // timer 15 s scaled to 150 ms; stdin arrives after 700 ms and must still count.
+  const { status, events } = await run(['--json', '--code', 'c1.abc.7.111.3.15', '--name', 'T'], 'Fake Alpha0\n\n\n', { ELEVENTENTHS_TIMER_SCALE: '0.01' }, 700);
+  assert.equal(status, 0);
+  const first = events.find((e) => e.type === 'reveal');
+  assert.equal(first.answer, 'Fake Alpha0');
+});
+
+test('flags without a value are errors', async () => {
+  for (const f of ['--code', '--name']) {
+    const { status, events } = await run(['--json', f]);
+    assert.equal(status, 2);
+    assert.equal(events[0].type, 'error');
+  }
 });

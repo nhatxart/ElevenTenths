@@ -21,6 +21,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   process.exit(0);
 }
 const json = argv.includes('--json');
+const missingValue = ['--name', '--code', '--date'].find((f) => argv.includes(f) && opt(f) === undefined);
 const name = (opt('--name') ?? 'Driver').trim() || 'Driver';
 const date = opt('--date');
 const code = opt('--code');
@@ -99,7 +100,10 @@ function sampleOf(round) {
 }
 
 async function playRound(round, total, reader, timerSec) {
-  const deadline = timerSec > 0 ? Date.now() + timerSec * 1000 : 0;
+  const scale = Number(process.env.ELEVENTENTHS_TIMER_SCALE) || 1;
+  // No timer in --json mode: scripted clients are never auto-passed.
+  const deadline = !json && timerSec > 0 ? Date.now() + timerSec * 1000 * scale : 0;
+  let below = 0; // lines between the timer line and the cursor (TTY redraw anchor)
   let ticker;
   if (json) {
     emit({ type: 'round', index: round.index, total, prompt: round.prompt, series: round.series, difficulty: round.difficulty });
@@ -108,9 +112,10 @@ async function playRound(round, total, reader, timerSec) {
     console.log(`  ${bold(round.prompt)}`);
     if (deadline && process.stdout.isTTY) {
       console.log('');
+      below = 1;
       const draw = () => {
         const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
-        process.stdout.write(`\x1b7\x1b[1A\r\x1b[2K  ${ansi(left <= 5 ? '1;31' : '33', `⏱  ${left}s`)}\x1b8`);
+        process.stdout.write(`\x1b7\x1b[${below}A\r\x1b[2K  ${ansi(left <= 5 ? '1;31' : '33', `⏱  ${left}s`)}\x1b8`);
       };
       draw();
       ticker = setInterval(draw, 250);
@@ -128,11 +133,13 @@ async function playRound(round, total, reader, timerSec) {
       if (deadline && left <= 0) break;
       const line = await reader.next(deadline ? left : 0);
       if (line === undefined || line === null) break; // time up or EOF: pass
+      if (ticker) below += 1; // the terminal echoed the Enter
       input = line.trim();
       if (!input) break; // empty line passes
       result = judge(round, input);
       if (result.ok) break;
       attemptsLeft -= 1;
+      if (ticker) below += 1; // the "No match" line
       if (json) emit({ type: 'rejected', input, attemptsLeft });
       else console.log(`  ${ansi('31', 'No match.')} ${dim(`${attemptsLeft} attempt${attemptsLeft === 1 ? '' : 's'} left`)}`);
     }
@@ -167,6 +174,11 @@ async function playRound(round, total, reader, timerSec) {
 
 // ---------- main ----------
 async function main() {
+  if (missingValue) {
+    if (json) emit({ type: 'error', kind: missingValue === '--name' ? 'badname' : 'badcode' });
+    else console.error(`Missing value for ${missingValue}`);
+    return 2;
+  }
   const challenge = code !== undefined ? challengeFor({ code }) : challengeFor(date ? { date } : {});
   if (!challenge) {
     if (json) emit({ type: 'error', kind: 'badcode' });
