@@ -1,0 +1,266 @@
+// Local persistence: settings, lap history and stats, friends' results and the
+// per-session cache of resolved rounds. Everything sits behind injectable
+// Storage-like objects so it can be tested in Node with a fake localStorage.
+import { decodeResult, decodeChallenge, encodeResult } from '../engine/codes.mjs';
+import { TIERS } from '../engine/tiers.mjs';
+import { TRACKS, GROUPS } from '../engine/tracks.mjs';
+
+const KEYS = { settings: 'et:settings', history: 'et:history', friends: 'et:friends' };
+const ROUNDS_PREFIX = 'et:rounds:';
+const MAX_HISTORY = 2000;
+const MAX_FRIENDS = 300;
+const DAY = 86400000;
+
+export const DEFAULT_SETTINGS = Object.freeze({ mute: false, reducedMotion: false, name: '', showAnswersInShare: false });
+
+/** In-memory Storage stand-in (private mode, tests, or no storage at all). */
+export function memoryStorage() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { m.set(k, String(v)); },
+    removeItem: (k) => { m.delete(k); },
+    key: (i) => [...m.keys()][i] ?? null,
+    get length() { return m.size; },
+    clear: () => m.clear(),
+  };
+}
+
+function probe(name) {
+  try {
+    const s = globalThis[name];
+    if (!s) return null;
+    const k = '__et_probe__';
+    s.setItem(k, '1');
+    s.removeItem(k);
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+const utcDate = (d) => new Date(d).toISOString().slice(0, 10);
+const dailyDate = (code) => (/^d\.(\d{4}-\d{2}-\d{2})$/.exec(String(code)) || [])[1] ?? null;
+const isInt = (v) => Number.isInteger(v);
+
+function b64url(str) {
+  let bin = '';
+  for (const b of new TextEncoder().encode(str)) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function unb64url(s) {
+  if (!/^[A-Za-z0-9_-]+$/.test(s) || s.length % 4 === 1) return null;
+  try {
+    let b = s.replace(/-/g, '+').replace(/_/g, '/');
+    while (b.length % 4) b += '=';
+    return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(b), (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
+
+/** Validate and normalise a history entry; returns null when it is not usable. */
+export function cleanEntry(e) {
+  if (!e || typeof e !== 'object') return null;
+  const ch = decodeChallenge(e.challenge);
+  if (!ch || typeof e.challenge !== 'string') return null;
+  if (typeof e.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(e.date)) return null;
+  if (!TRACKS.some((t) => t.id === e.track)) return null;
+  if (!(Number.isFinite(e.lapMs) && e.lapMs > 0)) return null;
+  if (!Array.isArray(e.tiers) || e.tiers.length < 1 || e.tiers.length > 10) return null;
+  if (!e.tiers.every((t) => isInt(t) && t >= 0 && t < TIERS.length)) return null;
+  const out = { challenge: e.challenge, date: e.date, track: e.track, lapMs: Math.round(e.lapMs), tiers: [...e.tiers] };
+  if (Array.isArray(e.groups) && e.groups.length === e.tiers.length && e.groups.every((g) => GROUPS.includes(g))) {
+    out.groups = [...e.groups];
+  }
+  return out;
+}
+
+const entryKey = (e) => `${e.challenge}|${e.date}|${e.lapMs}|${e.tiers.join('')}`;
+
+export function createStorage({ local = probe('localStorage') ?? memoryStorage(), session = probe('sessionStorage') ?? memoryStorage() } = {}) {
+  const read = (store, key, fallback) => {
+    try {
+      const raw = store.getItem(key);
+      if (raw === null) return fallback;
+      const v = JSON.parse(raw);
+      return v ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  const write = (store, key, value) => {
+    try { store.setItem(key, JSON.stringify(value)); return true; } catch { return false; }
+  };
+
+  // ---------- settings ----------
+  function loadSettings() {
+    const s = read(local, KEYS.settings, {});
+    const out = { ...DEFAULT_SETTINGS };
+    if (s && typeof s === 'object') {
+      for (const k of ['mute', 'reducedMotion', 'showAnswersInShare']) if (typeof s[k] === 'boolean') out[k] = s[k];
+      if (typeof s.name === 'string') out.name = [...s.name.trim()].slice(0, 12).join('');
+    }
+    return out;
+  }
+  function saveSettings(patch) {
+    const next = { ...loadSettings(), ...(patch || {}) };
+    next.name = [...String(next.name ?? '').trim()].slice(0, 12).join('');
+    write(local, KEYS.settings, next);
+    return loadSettings();
+  }
+
+  // ---------- history ----------
+  const list = () => {
+    const raw = read(local, KEYS.history, []);
+    return Array.isArray(raw) ? raw.map(cleanEntry).filter(Boolean) : [];
+  };
+  const store = (entries) => write(local, KEYS.history, entries.slice(-MAX_HISTORY));
+
+  const history = {
+    list,
+    /** True when this challenge code already has a recorded lap. */
+    played(challenge) {
+      return list().some((e) => e.challenge === challenge);
+    },
+    /**
+     * Record a lap. A daily counts once (its first lap); later laps of the same
+     * daily are practice and are not recorded. Custom challenges always record.
+     * Returns { recorded, practice }.
+     */
+    add(entry) {
+      const e = cleanEntry(entry);
+      if (!e) return { recorded: false, practice: false };
+      const all = list();
+      if (dailyDate(e.challenge) && all.some((x) => x.challenge === e.challenge)) return { recorded: false, practice: true };
+      all.push(e);
+      return { recorded: store(all), practice: false };
+    },
+    /**
+     * Derived stats. `today` (Date, ms or YYYY-MM-DD) defaults to now.
+     *   streak: consecutive daily challenge dates recorded, ending today
+     *           (or yesterday, while today's daily is still to play)
+     *   best: { [trackId]: entry with the fastest lap }
+     *   tierCounts: sectors per tier index
+     *   byGroup: { [group]: { sectors, points, avg } } (entries that know their groups)
+     */
+    stats({ today = Date.now() } = {}) {
+      const entries = list();
+      const days = new Set(entries.map((e) => dailyDate(e.challenge)).filter(Boolean));
+      const t0 = typeof today === 'string' ? Date.parse(`${today}T00:00:00Z`) : new Date(today).getTime();
+      let cursor = Date.parse(`${utcDate(t0)}T00:00:00Z`);
+      if (!days.has(utcDate(cursor))) cursor -= DAY;
+      let streak = 0;
+      while (days.has(utcDate(cursor))) { streak += 1; cursor -= DAY; }
+
+      const best = {};
+      const tierCounts = TIERS.map(() => 0);
+      const byGroup = {};
+      for (const e of entries) {
+        if (!best[e.track] || e.lapMs < best[e.track].lapMs) best[e.track] = e;
+        e.tiers.forEach((t, i) => {
+          tierCounts[t] += 1;
+          const g = e.groups?.[i];
+          if (!g) return;
+          const b = (byGroup[g] ??= { sectors: 0, points: 0, avg: 0 });
+          b.sectors += 1;
+          b.points += TIERS[t].points;
+        });
+      }
+      for (const b of Object.values(byGroup)) b.avg = Math.round(b.points / b.sectors);
+      return { streak, best, tierCounts, byGroup, laps: entries.length };
+    },
+    clear() { store([]); },
+  };
+
+  // ---------- export / import ----------
+  function exportCode() {
+    const rows = list().map((e) => [e.challenge, e.date, e.track, e.lapMs, e.tiers.join(''), (e.groups || []).map((g) => GROUPS.indexOf(g)).join('')]);
+    return `h1.${b64url(JSON.stringify(rows))}`;
+  }
+  /** Merge an exported history. Returns the number of new laps, or null if the code is unreadable. */
+  function importCode(str) {
+    const s = String(str ?? '').trim().replace(/[\s.,;!?)\]'"]+$/, '');
+    const m = /^h1\.([A-Za-z0-9_-]+)$/.exec(s);
+    if (!m) return null;
+    const json = unb64url(m[1]);
+    if (json === null) return null;
+    let rows;
+    try { rows = JSON.parse(json); } catch { return null; }
+    if (!Array.isArray(rows)) return null;
+    const incoming = [];
+    for (const r of rows) {
+      if (!Array.isArray(r)) return null;
+      const [challenge, date, track, lapMs, tiers, groups] = r;
+      const e = cleanEntry({
+        challenge, date, track, lapMs,
+        tiers: String(tiers ?? '').split('').filter(Boolean).map(Number),
+        groups: String(groups ?? '').split('').filter(Boolean).map((i) => GROUPS[+i]),
+      });
+      if (!e) return null;
+      incoming.push(e);
+    }
+    const all = list();
+    const keys = new Set(all.map(entryKey));
+    let added = 0;
+    for (const e of incoming) {
+      if (keys.has(entryKey(e))) continue;
+      if (dailyDate(e.challenge) && all.some((x) => x.challenge === e.challenge)) continue; // daily counts once
+      all.push(e);
+      keys.add(entryKey(e));
+      added += 1;
+    }
+    all.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    store(all);
+    return added;
+  }
+
+  // ---------- friends' results ----------
+  const friendCodes = () => {
+    const raw = read(local, KEYS.friends, []);
+    return Array.isArray(raw) ? raw.filter((c) => typeof c === 'string') : [];
+  };
+  const decodeAll = () => friendCodes().map((code) => {
+    const r = decodeResult(code);
+    return r ? { ...r, code } : null;
+  }).filter(Boolean);
+
+  const friends = {
+    /** Save a friend's result code (link or bare code). Returns the decoded result, or null. */
+    add(resultCode) {
+      const r = decodeResult(resultCode);
+      if (!r) return null;
+      const code = encodeResult(r);
+      const codes = friendCodes().filter((c) => c !== code);
+      codes.push(code);
+      write(local, KEYS.friends, codes.slice(-MAX_FRIENDS));
+      return { ...r, code };
+    },
+    /** Friends' results for one challenge code (all of them without an argument). */
+    list(challenge) {
+      const all = decodeAll();
+      return challenge === undefined ? all : all.filter((r) => r.challenge === challenge);
+    },
+    clear() { write(local, KEYS.friends, []); },
+  };
+
+  // ---------- resolved rounds for this browser session ----------
+  const sessionCache = {
+    get(challengeCode) {
+      const v = read(session, ROUNDS_PREFIX + challengeCode, null);
+      return Array.isArray(v) && v.length ? v : null;
+    },
+    set(challengeCode, rounds) {
+      return write(session, ROUNDS_PREFIX + challengeCode, rounds);
+    },
+  };
+
+  return { loadSettings, saveSettings, history, friends, sessionCache, exportCode, importCode };
+}
+
+let shared = null;
+/** The app-wide storage bound to the browser's localStorage/sessionStorage. */
+export function storage() {
+  shared ??= createStorage();
+  return shared;
+}
