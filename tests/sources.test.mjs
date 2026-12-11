@@ -155,3 +155,19 @@ test('categoryMembers: ns0 only, drops List of, recurses, dedupes, limit, contin
   assert.deepEqual((await s.wiki.categoryMembers('Category:Root', { depth: 1 })).sort(), ['A', 'B', 'C']);
   assert.equal((await s.wiki.categoryMembers('Root', { depth: 1, limit: 2 })).length, 2);
 });
+
+test('every api.php request carries origin=* (CORS)', async () => {
+  const f = stub(() => resp({ query: { pages: [], categorymembers: [] } }));
+  const s = makeSources({ fetch: f, env: 'browser' });
+  await s.wiki.categoryMembers('Root');
+  await s.wiki.pageviews(['A']);
+  await s.wiki.summaries(['A']);
+  assert.equal(f.calls.length, 3);
+  for (const c of f.calls) assert.equal(new URL(c.url).searchParams.get('origin'), '*');
+});
+
+test('jolpica path with query keeps .json before the query', async () => {
+  const f = stub(() => resp({ MRData: { total: '1', DriverTable: { Drivers: [{}] } } }));
+  await makeSources({ fetch: f, env: 'node' }).jolpica('drivers?foo=bar');
+  assert.match(f.calls[0].url, /\/drivers\.json\?limit=100&foo=bar$/);
+});

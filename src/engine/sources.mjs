@@ -50,6 +50,7 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     try {
       res = await fetch(url, { headers, signal: ctl.signal });
     } catch (e) {
+      clearTimeout(timer);
       const t = ctl.signal.aborted;
       throw Object.assign(new SourceError(t ? `timeout: ${url}` : `network error: ${e?.message ?? e}`, { source, url }), { retryable: true });
     }
@@ -59,7 +60,7 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
           { retryable: res.status === 429 || res.status >= 500 });
       }
       try { return await res.json(); } catch (e) {
-        throw Object.assign(new SourceError(`bad JSON: ${url}`, { source, url, status: res.status }), { retryable: !ctl.signal.aborted ? false : true });
+        throw Object.assign(new SourceError(`bad JSON: ${url}`, { source, url, status: res.status }), { retryable: ctl.signal.aborted });
       }
     } finally { clearTimeout(timer); }
   }
@@ -75,11 +76,12 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
   }
 
   async function jolpica(path) {
-    const base = 'https://api.jolpi.ca/ergast/f1/' + String(path).replace(/^\/+/, '').replace(/\.json$/, '');
+    const [p0, q0] = String(path).replace(/^\/+/, '').split('?');
+    const base = 'https://api.jolpi.ca/ergast/f1/' + p0.replace(/\.json$/, '');
+    const extra = q0 ? '&' + q0 : '';
     let merged = null, tableKey = null, arrKey = null, got = 0, offset = 0;
     for (;;) {
-      const sep = base.includes('?') ? '&' : '?';
-      const data = await json(`${base}.json${sep}limit=100${offset ? `&offset=${offset}` : ''}`);
+      const data = await json(`${base}.json?limit=100${offset ? `&offset=${offset}` : ''}${extra}`);
       const mr = data?.MRData;
       if (!mr) throw new SourceError('missing MRData', { source: 'jolpica', url: base });
       const tk = Object.keys(mr).find(k => k.endsWith('Table'));
@@ -119,7 +121,7 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
       let cont;
       do {
         if (out.size >= limit) return;
-        const u = `${WIKI}?action=query&list=categorymembers&cmtitle=${encodeURIComponent(sp(title))}&cmlimit=500&cmtype=page%7Csubcat&format=json&formatversion=2${cont ? `&cmcontinue=${encodeURIComponent(cont)}` : ''}`;
+        const u = `${WIKI}?action=query&list=categorymembers&cmtitle=${encodeURIComponent(sp(title))}&cmlimit=500&cmtype=page%7Csubcat&format=json&formatversion=2&origin=*${cont ? `&cmcontinue=${encodeURIComponent(cont)}` : ''}`;
         const data = await json(u);
         for (const m of data?.query?.categorymembers ?? []) {
           if (m.ns === 0) { if (!/^List of /i.test(m.title) && out.size < limit) out.add(m.title); }
@@ -149,7 +151,7 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
   async function pageviews(titles) {
     const out = new Map();
     for (const batch of chunk([...titles], 50)) {
-      const u = `${WIKI}?action=query&prop=pageviews&pvipdays=30&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&redirects=1`;
+      const u = `${WIKI}?action=query&prop=pageviews&pvipdays=30&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
       const find = resolver((await json(u))?.query);
       for (const t of batch) {
         const p = find(t);
@@ -164,7 +166,7 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
   async function summaries(titles) {
     const out = new Map();
     for (const batch of chunk([...titles], 20)) {
-      const u = `${WIKI}?action=query&prop=extracts&exintro=1&explaintext=1&exsentences=1&exlimit=max&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&redirects=1`;
+      const u = `${WIKI}?action=query&prop=extracts&exintro=1&explaintext=1&exsentences=1&exlimit=max&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
       const find = resolver((await json(u))?.query);
       for (const t of batch) out.set(t, find(t)?.extract?.trim?.() ?? '');
     }
