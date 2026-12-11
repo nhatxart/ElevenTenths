@@ -32,8 +32,55 @@ const isWikimedia = u => ['wikidata', 'wikipedia', 'wikimedia'].includes(sourceO
 const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o; };
 const sp = s => String(s).replace(/_/g, ' ');
 
-export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_UA } = {}) {
+// Per-host politeness: max concurrent requests and minimum gap between request starts.
+export const DEFAULT_LIMITS = {
+  'api.jolpi.ca': { concurrency: 1, gapMs: 250 },
+  'api.openf1.org': { concurrency: 2, gapMs: 150 },
+  'query.wikidata.org': { concurrency: 2, gapMs: 0 },
+  'en.wikipedia.org': { concurrency: 4, gapMs: 0 },
+  'wikimedia.org': { concurrency: 4, gapMs: 0 },
+  default: { concurrency: 4, gapMs: 0 },
+};
+const RETRY_AFTER_CAP_MS = 5000;
+const BACKOFF_429_MS = [1000, 2000];
+const realSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_UA, limits, sleep = realSleep } = {}) {
   env ??= typeof window !== 'undefined' ? 'browser' : 'node';
+  const lims = { ...DEFAULT_LIMITS, ...(limits || {}) };
+  const hosts = new Map(); // limit key -> { active, nextStart, q }
+
+  function limitKey(url) {
+    let h = '';
+    try { h = new URL(url).hostname; } catch { /* ignore */ }
+    if (lims[h]) return h;
+    const k = Object.keys(lims).find((x) => x !== 'default' && h.endsWith('.' + x));
+    return k ?? 'default';
+  }
+
+  // Resolves once a request slot is free and its start time has come; returns a release fn.
+  async function acquire(url) {
+    const key = limitKey(url);
+    const lim = { ...DEFAULT_LIMITS.default, ...lims[key] };
+    let st = hosts.get(key);
+    if (!st) hosts.set(key, (st = { active: 0, nextStart: 0, q: [] }));
+    while (st.active >= Math.max(1, lim.concurrency)) await new Promise((r) => st.q.push(r));
+    st.active += 1;
+    const now = Date.now();
+    const startAt = Math.max(now, st.nextStart);
+    st.nextStart = startAt + (lim.gapMs || 0);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      st.active -= 1;
+      st.q.shift()?.();
+    };
+    try {
+      if (startAt > now) await sleep(startAt - now);
+    } catch (e) { release(); throw e; }
+    return release;
+  }
 
   function headersFor(url, extra) {
     const h = { ...(extra || {}) };
@@ -56,8 +103,13 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     }
     try {
       if (!res.ok) {
-        throw Object.assign(new SourceError(`HTTP ${res.status}: ${url}`, { source, url, status: res.status }),
+        const err = Object.assign(new SourceError(`HTTP ${res.status}: ${url}`, { source, url, status: res.status }),
           { retryable: res.status === 429 || res.status >= 500 });
+        if (res.status === 429) {
+          const ra = Number(res.headers?.get?.('retry-after'));
+          if (Number.isFinite(ra) && ra >= 0 && res.headers.get('retry-after') !== '') err.retryAfterMs = Math.min(ra * 1000, RETRY_AFTER_CAP_MS);
+        }
+        throw err;
       }
       try { return await res.json(); } catch (e) {
         throw Object.assign(new SourceError(`bad JSON: ${url}`, { source, url, status: res.status }), { retryable: ctl.signal.aborted });
@@ -65,18 +117,38 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     } finally { clearTimeout(timer); }
   }
 
+  async function queuedAttempt(url, headers) {
+    const release = await acquire(url);
+    try { return await attempt(url, headers); } finally { release(); }
+  }
+
   async function json(url, { headers } = {}) {
     const h = headersFor(url, headers);
-    try {
-      return await attempt(url, h);
-    } catch (e) {
-      if (!(e instanceof SourceError) || !e.retryable) throw e;
-      return attempt(url, h);
+    let retried = false;
+    let n429 = 0;
+    for (;;) {
+      try {
+        return await queuedAttempt(url, h);
+      } catch (e) {
+        if (!(e instanceof SourceError) || !e.retryable) throw e;
+        if (e.status === 429) {
+          if (n429 >= BACKOFF_429_MS.length) throw e;
+          const wait = e.retryAfterMs ?? BACKOFF_429_MS[n429];
+          n429 += 1;
+          await sleep(wait);
+          continue;
+        }
+        if (retried) throw e;
+        retried = true;
+      }
     }
   }
 
   async function jolpica(path) {
-    const [p0, q0] = String(path).replace(/^\/+/, '').split('?');
+    const full = String(path).replace(/^\/+/, '');
+    const qi = full.indexOf('?');
+    const p0 = qi < 0 ? full : full.slice(0, qi);
+    const q0 = qi < 0 ? '' : full.slice(qi + 1);
     const base = 'https://api.jolpi.ca/ergast/f1/' + p0.replace(/\.json$/, '');
     const extra = q0 ? '&' + q0 : '';
     let merged = null, tableKey = null, arrKey = null, got = 0, offset = 0;

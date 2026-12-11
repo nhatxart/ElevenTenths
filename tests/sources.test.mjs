@@ -171,3 +171,78 @@ test('jolpica path with query keeps .json before the query', async () => {
   await makeSources({ fetch: f, env: 'node' }).jolpica('drivers?foo=bar');
   assert.match(f.calls[0].url, /\/drivers\.json\?limit=100&foo=bar$/);
 });
+
+// ---------- politeness ----------
+const tick = (ms = 1) => new Promise((r) => setTimeout(r, ms));
+
+test('jolpica requests never overlap', async () => {
+  let active = 0, maxActive = 0;
+  const f = stub(async () => {
+    active++; maxActive = Math.max(maxActive, active);
+    await tick(5);
+    active--;
+    return resp({ MRData: { total: '1', RaceTable: { Races: [{ x: 1 }] } } });
+  });
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'api.jolpi.ca': { concurrency: 1, gapMs: 0 } } });
+  await Promise.all([1, 2, 3, 4].map((i) => s.jolpica(`${2000 + i}/results`)));
+  assert.equal(f.calls.length, 4);
+  assert.equal(maxActive, 1);
+});
+
+test('jolpica start gap is honoured', async () => {
+  const starts = [];
+  const f = stub(async () => { starts.push(Date.now()); return resp({ ok: 1 }); });
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'api.jolpi.ca': { concurrency: 1, gapMs: 40 } } });
+  await Promise.all([s.json('https://api.jolpi.ca/a'), s.json('https://api.jolpi.ca/b'), s.json('https://api.jolpi.ca/c')]);
+  assert.ok(starts[1] - starts[0] >= 35);
+  assert.ok(starts[2] - starts[1] >= 35);
+});
+
+test('default limits: other hosts can run in parallel', async () => {
+  let active = 0, maxActive = 0;
+  const f = stub(async () => { active++; maxActive = Math.max(maxActive, active); await tick(5); active--; return resp({}); });
+  const s = makeSources({ fetch: f, env: 'node' });
+  await Promise.all([1, 2, 3].map((i) => s.json(`https://en.wikipedia.org/${i}`)));
+  assert.ok(maxActive > 1 && maxActive <= 4);
+});
+
+test('429 then 200 succeeds, honouring Retry-After (capped at 5s)', async () => {
+  const sleeps = [];
+  const f = stub((url, o, n) => n === 1
+    ? { ok: false, status: 429, headers: { get: (k) => (k.toLowerCase() === 'retry-after' ? '2' : null) }, json: async () => ({}) }
+    : resp({ ok: 1 }));
+  const s = makeSources({ fetch: f, env: 'node', sleep: async (ms) => { sleeps.push(ms); } });
+  assert.deepEqual(await s.json('https://en.wikipedia.org/x'), { ok: 1 });
+  assert.deepEqual(sleeps, [2000]);
+
+  const sleeps2 = [];
+  const f2 = stub((u, o, n) => n === 1
+    ? { ok: false, status: 429, headers: { get: () => '60' }, json: async () => ({}) }
+    : resp({ ok: 1 }));
+  const s2 = makeSources({ fetch: f2, env: 'node', sleep: async (ms) => { sleeps2.push(ms); } });
+  await s2.json('https://en.wikipedia.org/x');
+  assert.deepEqual(sleeps2, [5000]);
+});
+
+test('429 without Retry-After backs off 1s then 2s; three 429s throw SourceError 429', async () => {
+  const sleeps = [];
+  const f = stub(() => resp({}, 429));
+  const s = makeSources({ fetch: f, env: 'node', sleep: async (ms) => { sleeps.push(ms); } });
+  await assert.rejects(s.json('https://api.jolpi.ca/x'), (e) => e instanceof SourceError && e.status === 429);
+  assert.equal(f.calls.length, 3);
+  assert.deepEqual(sleeps.filter((x) => x >= 1000), [1000, 2000]);
+});
+
+test('5xx still gets exactly one retry', async () => {
+  const f = stub(() => resp({}, 503));
+  const s = makeSources({ fetch: f, env: 'node', sleep: async () => {} });
+  await assert.rejects(s.json('https://en.wikipedia.org/x'), (e) => e.status === 503);
+  assert.equal(f.calls.length, 2);
+});
+
+test('jolpica path splits on the first ? only', async () => {
+  const f = stub(() => resp({ MRData: { total: '0', RaceTable: { Races: [] } } }));
+  const s = makeSources({ fetch: f, env: 'node', sleep: async () => {}, limits: { 'api.jolpi.ca': { concurrency: 1, gapMs: 0 } } });
+  await s.jolpica('2020/results?a=1?b=2');
+  assert.ok(f.calls[0].url.endsWith('2020/results.json?limit=100&a=1?b=2'), f.calls[0].url);
+});

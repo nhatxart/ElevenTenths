@@ -4,7 +4,7 @@ import { TIERS } from './tiers.mjs';
 const POINTS = Object.fromEntries(TIERS.map((t) => [t.id, t.points]));
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
-function oversteerIds(ranked) {
+function oversteerIds(ranked, exclude) {
   const withLinks = ranked.filter((r) => isNum(r.sitelinks));
   if (withLinks.length < 10) return [];
   const xs = withLinks.map((r) => Math.log(r.sitelinks + 1));
@@ -26,7 +26,7 @@ function oversteerIds(ranked) {
   const topN = Math.ceil(0.4 * ranked.length);
   return ranked
     .slice(0, topN)
-    .filter((r) => resid.has(r) && resid.get(r) > Math.log(4))
+    .filter((r) => r !== exclude && resid.has(r) && resid.get(r) > Math.log(4))
     .sort((a, b) => resid.get(b) - resid.get(a))
     .slice(0, 2);
 }
@@ -51,7 +51,7 @@ export function assignTiers(raw) {
       if (ranked[i].wiki) { eleven = ranked[i]; break; }
     }
     eleven ??= ranked[n - 1];
-    for (const r of oversteerIds(ranked)) if (r !== eleven) tierOf.set(r, 'oversteer');
+    for (const r of oversteerIds(ranked, eleven)) tierOf.set(r, 'oversteer');
     tierOf.set(eleven, 'eleven');
   }
 

@@ -27,7 +27,11 @@ export class RedFlagError extends Error {
 
 // ---------- challenge ----------
 
-export function challengeFor({ date, code } = {}) {
+// `challengeFor()` (no argument) means today; an explicit null/undefined argument is invalid.
+export function challengeFor(...args) {
+  const opts = args.length ? args[0] : {};
+  if (opts === null || opts === undefined) return null;
+  const { date, code } = opts;
   let settings;
   if (code !== undefined && code !== null) {
     // Daily links are `#d=YYYY-MM-DD` (a bare date, not the `d.` code form).
@@ -100,6 +104,9 @@ function dedupe(raw) {
     if (index.has(key)) {
       const prev = index.get(key);
       prev.aliases.push(...aliases);
+      if (!prev.wiki && r.wiki) prev.wiki = r.wiki;
+      if (!isNum(prev.popularity) && isNum(r.popularity)) prev.popularity = r.popularity;
+      if (!isNum(prev.sitelinks) && isNum(r.sitelinks)) prev.sitelinks = r.sitelinks;
       continue;
     }
     const a = { ...r, answer, aliases: [...aliases] };
@@ -113,18 +120,28 @@ function dedupe(raw) {
 function cleanParens(text) {
   return text
     .replace(/\(([^()]*)\)/g, (_, inner) => {
-      const keep = inner.split(';').map((p) => p.trim()).filter((p) => p && !/pronunciation|pronounced|\[|listen|IPA/i.test(p));
+      const keep = inner.split(';').map((p) => p.trim()).filter((p) => p && !(/pronunciation|pronounced|\[|listen/i.test(p) || /\bIPA\b/.test(p)));
       return keep.length ? `(${keep.join('; ')})` : '';
     })
     .replace(/\s+([,.;])/g, '$1')
     .replace(/\s{2,}/g, ' ');
 }
 
+const ABBREV = new Set(['jr', 'sr', 'st', 'mt', 'vs', 'no']);
+
 function firstSentence(text) {
   const t = cleanParens(String(text ?? '').replace(/\s+/g, ' ').trim()).trim();
   if (!t) return '';
-  const m = /^.*?[.!?](?=\s+[A-Z0-9"“(]|$)/.exec(t);
-  return (m ? m[0] : t).trim();
+  const re = /[.!?](?=\s+[A-Z0-9"“(]|$)/g;
+  let m;
+  while ((m = re.exec(t))) {
+    if (m[0] === '.') {
+      const word = /(?:^|[\s(])([A-Za-z.]*)$/.exec(t.slice(0, m.index))?.[1] ?? '';
+      if (/^[A-Z]$/.test(word) || /(?:^|\.)[A-Z]$/.test(word) || ABBREV.has(word.toLowerCase())) continue;
+    }
+    return t.slice(0, m.index + 1).trim();
+  }
+  return t;
 }
 
 async function addPopularity(answers, src) {
@@ -147,8 +164,10 @@ async function addPopularity(answers, src) {
  * Resolve one planned candidate into `{ answers, gem? }`, or throw.
  * Pipeline: resolve → dedupe → size check → aliases → popularity → tiers → gem fact.
  */
-export async function resolveCandidate({ recipe, params }, src) {
+export async function resolveCandidate({ recipe, params }, src, { signal } = {}) {
+  const stop = () => { if (signal?.aborted) throw new Error('cancelled'); };
   const raw = await recipe.resolve(params, src);
+  stop();
   if (!Array.isArray(raw)) throw new TypeError(`${recipe.id}: resolve must return an array`);
   const answers = dedupe(raw);
   const min = Number.isInteger(recipe.minAnswers) ? recipe.minAnswers : MIN_ANSWERS;
@@ -157,6 +176,7 @@ export async function resolveCandidate({ recipe, params }, src) {
   }
   for (const a of answers) a.aliases = [...new Set([...a.aliases, ...autoAliases(a.answer, a.wiki)])];
   await addPopularity(answers, src);
+  stop();
 
   const tiered = assignTiers(answers);
   const eleven = tiered.find((a) => a.tier === 'eleven');
@@ -173,13 +193,17 @@ export async function resolveCandidate({ recipe, params }, src) {
   return gem ? { answers: tiered, gem } : { answers: tiered };
 }
 
-function withTimeout(promise, ms) {
-  if (!(ms > 0) || ms === Infinity) return promise;
+// Runs `fn(signal)` with a deadline. On timeout the signal aborts, so the abandoned
+// pipeline stops before issuing any further source calls; its result is discarded
+// (it only mutates its own local objects, never shared state).
+function withTimeout(fn, ms) {
+  const ctl = new AbortController();
+  if (!(ms > 0) || ms === Infinity) return fn(ctl.signal);
   let timer;
   const t = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`timeout after ${ms} ms`)), ms);
+    timer = setTimeout(() => { ctl.abort(); reject(new Error(`timeout after ${ms} ms`)); }, ms);
   });
-  return Promise.race([promise, t]).finally(() => clearTimeout(timer));
+  return Promise.race([fn(ctl.signal), t]).finally(() => clearTimeout(timer));
 }
 
 // ---------- whole challenge ----------
@@ -215,7 +239,7 @@ export async function resolveSlots(challenge, { src, registry = RECIPES, onProgr
       if (lowerTaken(s.slot, c.recipe.id)) continue; // already known to be taken
       let res;
       try {
-        res = await withTimeout(resolveCandidate(c, src), timeoutMs);
+        res = await withTimeout((signal) => resolveCandidate(c, src, { signal }), timeoutMs);
       } catch (e) {
         lastErr = e;
         failed.push(c.recipe.id);

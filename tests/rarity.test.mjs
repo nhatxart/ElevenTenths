@@ -118,3 +118,20 @@ test('keeps input order, does not mutate input', () => {
   assert.deepEqual(out.map((a) => a.answer), raw.map((a) => a.answer));
   assert.ok(out.every((a) => typeof a.points === 'number' && a.tier));
 });
+
+test('oversteer: eleven is excluded before the cap of 2 is applied', () => {
+  // Rows 4.. have no wiki, so the eleven is row 3, inside the top 40%.
+  // It has the biggest residual, but must not use up one of the 2 oversteer slots.
+  const raw = [
+    { answer: 'A', wiki: 'A', sitelinks: 5, popularity: 3e6 },
+    { answer: 'B', wiki: 'B', sitelinks: 5, popularity: 2.9e6 },
+    { answer: 'C', wiki: 'C', sitelinks: 5, popularity: 2.8e6 },
+    { answer: 'D', wiki: 'D', sitelinks: 1, popularity: 2.7e6 },
+    ...Array.from({ length: 36 }, (_, i) => { const sl = Math.round(95 - i * 2.3); return { answer: `E${String(i).padStart(2, '0')}`, sitelinks: sl, popularity: 1000 * (sl + 1) }; }),
+  ];
+  const out = assignTiers(raw);
+  assert.equal(out[3].tier, 'eleven');
+  assert.equal(count(out, 'oversteer'), 2);
+  assert.equal(out[0].tier, 'oversteer');
+  assert.equal(out[1].tier, 'oversteer');
+});

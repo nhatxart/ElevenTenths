@@ -373,3 +373,59 @@ test('pipeline: gem fact drops pronunciation guides but keeps dates', async () =
   src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Carlos Pace (Brazilian Portuguese pronunciation: [ʒoˈzɛ]) was a driver.']));
   assert.equal((await resolveCandidate(one(answers(10)), src)).gem.fact, 'Carlos Pace was a driver.');
 });
+
+// ---------- hardening ----------
+test('challengeFor(null/undefined) returns null', () => {
+  assert.equal(challengeFor(null), null);
+  assert.equal(challengeFor(undefined), null);
+  assert.ok(challengeFor({ date: '2026-12-11' }));
+  assert.ok(challengeFor());
+});
+
+test('IPA filter is case-sensitive: "participant" text survives', async () => {
+  const src = fakeSrc();
+  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Al Smith (participant; IPA: [x]; 1950 – 2000) was a driver.']));
+  const out = await resolveCandidate(one(answers(10)), src);
+  assert.equal(out.gem.fact, 'Al Smith (participant; 1950 – 2000) was a driver.');
+});
+
+test('firstSentence does not split after initials or common abbreviations', async () => {
+  const src = fakeSrc();
+  const fact = async (text) => {
+    src.wiki.summaries = async (t) => new Map(t.map((x) => [x, text]));
+    return (await resolveCandidate(one(answers(10)), src)).gem.fact;
+  };
+  assert.equal(await fact('He won the U.S. Grand Prix. More.'), 'He won the U.S. Grand Prix.');
+  assert.equal(await fact('J. Smith was a driver. More.'), 'J. Smith was a driver.');
+  assert.equal(await fact('Dan Gurney Jr. Racing was a team. More.'), 'Dan Gurney Jr. Racing was a team.');
+  assert.equal(await fact('He raced at Mt. Fuji vs. Suzuka in No. 5 car. Next.'), 'He raced at Mt. Fuji vs. Suzuka in No. 5 car.');
+  assert.equal(await fact('Plain one. Two.'), 'Plain one.');
+});
+
+test('dedupe fills wiki, popularity and sitelinks from later duplicates', async () => {
+  const src = fakeSrc();
+  const raw = [
+    { answer: 'Lewis Hamilton' },
+    { answer: 'lewis  hamilton', wiki: 'Lewis_Hamilton', popularity: 5000, sitelinks: 99 },
+    ...answers(10),
+  ];
+  const out = await resolveCandidate(one(raw), src);
+  const h = out.answers.find((a) => a.answer === 'Lewis Hamilton');
+  assert.equal(h.wiki, 'Lewis_Hamilton');
+  assert.equal(h.popularity, 5000);
+  assert.equal(h.sitelinks, 99);
+});
+
+test('a timed-out candidate leaves no dangling work that touches the sources later', async () => {
+  const src = fakeSrc();
+  const reg = [
+    mkRecipe('slow', 'open-wheel', 'easy', () => new Promise((r) => setTimeout(() => r(answers(12, 'Slow')), 60))),
+    mkRecipe('fine', 'open-wheel', 'easy'),
+  ];
+  const ch = custom({ mix: [1, 1, 1], rounds: 3 });
+  const res = await resolveSlots(ch, { src, registry: reg, timeoutMs: 20 });
+  assert.equal(res[0].round.recipeId, 'fine');
+  await new Promise((r) => setTimeout(r, 120));
+  assert.ok(!src.calls.pageviews.some((b) => b.some((t) => t.startsWith('Slow'))));
+  assert.ok(!src.calls.summaries.some((b) => b.some((t) => t.startsWith('Slow'))));
+});

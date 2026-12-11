@@ -68,3 +68,59 @@ test('does not mutate inputs', () => {
   judge(round, 'raikonnen');
   assert.deepEqual(round, copy);
 });
+
+test('autoAliases: no generic single-word aliases', () => {
+  const a = autoAliases('Silverstone Circuit');
+  assert.ok(a.includes('Silverstone'));
+  assert.ok(!a.includes('Circuit'));
+  const m = autoAliases('Monaco Grand Prix');
+  assert.ok(!m.includes('Prix') && !m.includes('Grand'));
+  assert.ok(autoAliases('Lewis Hamilton').includes('Hamilton'));
+});
+
+test('autoAliases: prefix and suffix stripping', () => {
+  assert.ok(autoAliases('Circuit de Spa-Francorchamps').includes('Spa-Francorchamps'));
+  assert.ok(autoAliases('Autodromo Nazionale Monza').includes('Monza'));
+  assert.ok(autoAliases('Suzuka International Racing Course').every((x) => x !== 'Course'));
+  assert.ok(autoAliases('Bahrain International Circuit').includes('Bahrain'));
+  assert.ok(autoAliases('Indianapolis Motor Speedway').includes('Indianapolis'));
+  assert.ok(autoAliases('Autódromo Internacional Nelson Piquet').includes('Nelson Piquet'));
+  // remainder too short: no alias
+  assert.ok(!autoAliases('Spa Circuit').includes('Spa'));
+});
+
+test('normalize source uses escaped combining range', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../src/engine/match.mjs', import.meta.url), 'utf8');
+  assert.ok(/\[\\u0300-\\u036f\]/i.test(src));
+  assert.ok(!/[̀-ͯ]/.test(src));
+});
+
+test('fuzzy tie-break: lowest distance first, then popularity', () => {
+  const r = { answers: [
+    { answer: 'Kimi Raikkonen', popularity: 1, tier: 'green', points: 30 },
+    { answer: 'Kimmi Raikkonen', popularity: 999, tier: 'green', points: 30 },
+  ] };
+  // distance 0 to the exact-normalized? input equals the first exactly -> exact path
+  assert.equal(judge(r, 'kimiraikkonen').answer.answer, 'Kimi Raikkonen');
+  const r2 = { answers: [
+    { answer: 'Abcdefgh', popularity: 1, tier: 'green', points: 30 },
+    { answer: 'Abcdefgx', popularity: 500, tier: 'green', points: 30 },
+    { answer: 'Abcdefyy', popularity: 900, tier: 'green', points: 30 },
+  ] };
+  // 'abcdefgh' typo "abcdefgz": distance 1 to first two, 2 to third -> popularity picks second, not third
+  const j = judge(r2, 'Abcdefgz');
+  assert.equal(j.answer.answer, 'Abcdefgx');
+  assert.equal(j.corrected, true);
+});
+
+test('autoAliases: subtitle separators', () => {
+  const g = autoAliases('Gran Turismo 3: A-Spec');
+  assert.ok(g.includes('Gran Turismo 3'));
+  assert.ok(g.includes('Gran Turismo 3 A-Spec'));
+  const n = autoAliases('Need for Speed: Most Wanted');
+  assert.ok(n.includes('Need for Speed Most Wanted'));
+  assert.ok(!n.includes('Need for Speed'));
+  assert.ok(autoAliases('Forza Horizon 4 - Ultimate Edition').includes('Forza Horizon 4'));
+  assert.ok(!autoAliases('Racing: Something Long Here').includes('Racing'));
+});
