@@ -1,6 +1,4 @@
-import { ridersFromCategories } from './_helpers.mjs';
-
-const CATS = ['Moto2 World Riders\' Champions'];
+import { championRiders } from './_helpers.mjs';
 
 export default {
   id: 'motogp-moto2-champion',
@@ -8,7 +6,7 @@ export default {
   series: 'MotoGP',
   difficulty: 'mid',
   params: () => ({}),
-  prompt: () => 'Name a rider who has won the Moto2 World Championship',
-  explain: () => `Members of the Wikipedia category "Moto2 World Riders' Champions".`,
-  resolve: (p, src) => ridersFromCategories(src, CATS),
+  prompt: () => 'Name a rider who has won the Moto2 World Championship (2010 onwards)',
+  explain: () => `List of 250cc/Moto2 World Riders' Champions (2010 onwards) plus the Moto2 World Riders' Champions category.`,
+  resolve: (p, src) => championRiders(src, { page: "List of 250cc/Moto2 World Riders' Champions", cats: ["Moto2 World Riders' Champions"], from: 2010 }),
 };

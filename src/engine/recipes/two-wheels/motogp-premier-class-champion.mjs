@@ -1,6 +1,4 @@
-import { ridersFromCategories } from './_helpers.mjs';
-
-const CATS = ['500cc World Riders\' Champions', 'MotoGP World Riders\' Champions'];
+import { championRiders } from './_helpers.mjs';
 
 export default {
   id: 'motogp-premier-class-champion',
@@ -9,6 +7,6 @@ export default {
   difficulty: 'easy',
   params: () => ({}),
   prompt: () => 'Name a rider who won the premier-class world title (500cc or MotoGP)',
-  explain: () => `Riders in 500cc and MotoGP World Riders' Champions categories.`,
-  resolve: (p, src) => ridersFromCategories(src, CATS),
+  explain: () => `List of 500cc/MotoGP World Riders' Champions plus the 500cc and MotoGP World Riders' Champions categories.`,
+  resolve: (p, src) => championRiders(src, { page: "List of 500cc/MotoGP World Riders' Champions", cats: ["500cc World Riders' Champions", "MotoGP World Riders' Champions"] }),
 };

@@ -8,7 +8,7 @@ export default {
   series: 'MotoGP',
   difficulty: 'easy',
   params: () => ({}),
-  prompt: () => 'Name a rider who has competed in the MotoGP World Championship',
+  prompt: () => 'Name a rider who has raced in the MotoGP class (2002 onwards)',
   explain: () => `Members of the Wikipedia category "MotoGP World Championship riders".`,
   resolve: (p, src) => ridersFromCategories(src, CATS),
 };
