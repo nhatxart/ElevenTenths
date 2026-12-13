@@ -1,22 +1,14 @@
-import { rallyWinners } from './_helpers.mjs';
+import { pageWinners } from './_helpers.mjs';
 
+// The Dakar Rally article's winners tables: "Cars | Bikes | Trucks" and "Quads". Only the
+// first crew member (driver or rider) is taken; co-drivers, SSV/T3/Classic winners are not.
 export default {
   id: 'rally-dakar-winner',
   group: 'rally',
   series: 'Dakar',
   difficulty: 'mid',
   params: () => ({}),
-  prompt: () => 'Name a driver or rider who won the Dakar Rally in any category',
-  explain: () => 'Category winners (bike, car, truck, quad, SSV) of Dakar Rally editions per Wikidata; coverage of older and 2022+ editions is partial.',
-  async resolve(p, src) {
-    // Dakar items list one winner per class, so multi-winner editions are kept here.
-    const rows = await src.sparql(`
-      SELECT DISTINCT ?w ?article ?sl WHERE {
-        ?e wdt:P31 wd:Q101246533; wdt:P3450 wd:Q181336; wdt:P1346 ?w.
-        ?w wdt:P31 wd:Q5; wikibase:sitelinks ?sl.
-        ?article schema:about ?w; schema:isPartOf <https://en.wikipedia.org/> .
-      }`);
-    const { toAnswers } = await import('./_helpers.mjs');
-    return toAnswers(rows, src);
-  },
+  prompt: () => "Name a driver or rider who won the Dakar Rally's car, bike, truck or quad category",
+  explain: () => 'Car, bike, truck and quad winners (driver or rider, not co-drivers) of every Dakar since 1979, from Wikipedia.',
+  resolve: (p, src) => pageWinners(src, 'Dakar Rally', { tables: /\b(Cars|Bikes|Trucks|Quads)\b/ }),
 };

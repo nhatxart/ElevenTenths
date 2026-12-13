@@ -1,16 +1,18 @@
 import { rallyWinners } from './_helpers.mjs';
 
-// QIDs verified live 2026-12-11: each has >= 8 distinct single-winner human winners.
+// Winners come from each rally's Wikipedia article (all editions listed there) united with
+// Wikidata edition winners. Pages verified 2026-12-11; counts are distinct winners.
 const RALLIES = [
-  { name: 'Rally Finland (1000 Lakes)', qid: 'Q849851', aliases: [] },
-  { name: 'Rally Sweden', qid: 'Q819955' },
-  { name: 'Acropolis Rally', qid: 'Q556569' },
-  { name: 'Rally de Portugal', qid: 'Q898966' },
-  { name: 'Rallye Sanremo', qid: 'Q1088759' },
-  { name: 'Rally de Catalunya', qid: 'Q966789' },
-  { name: 'Rally of Great Britain (RAC Rally)', qid: 'Q658888' },
-  { name: 'Rally Argentina', qid: 'Q776859' },
-  { name: 'Tour de Corse', qid: 'Q899197' },
+  { name: 'Rally Finland (1000 Lakes)', page: 'Rally Finland', qid: 'Q849851' }, // 1951-, ~34
+  { name: 'Rally Sweden', page: 'Rally Sweden', qid: 'Q819955' }, // 1950-, ~41
+  { name: 'Acropolis Rally', page: 'Acropolis Rally', qid: 'Q556569' }, // 1951-, ~48
+  { name: 'Rally de Portugal', page: 'Rally de Portugal', qid: 'Q898966' }, // 1967-, ~36
+  { name: 'Rallye Sanremo', page: 'Rallye Sanremo', qid: 'Q1088759' }, // 1928-, ~44
+  // The article's table starts in 1988 (earlier Costa Brava editions are not listed).
+  { name: 'Rally de Catalunya', since: 1988, page: 'Rally Catalunya', qid: 'Q966789' }, // ~18
+  { name: 'Rally of Great Britain (RAC Rally)', page: 'Wales Rally GB', qid: 'Q658888' }, // 1932-, ~42
+  { name: 'Rally Argentina', page: 'Rally Argentina', qid: 'Q776859' }, // 1980-, ~22
+  { name: 'Tour de Corse', page: 'Tour de Corse', qid: 'Q899197' }, // 1956-, ~35
 ];
 
 export default {
@@ -19,7 +21,7 @@ export default {
   series: 'WRC',
   difficulty: 'mid',
   params: (rng) => rng.pick(RALLIES),
-  prompt: (p) => `Name a driver who has won the ${p.name} outright`,
-  explain: (p) => `Overall winners of any edition of the ${p.name} per Wikidata (all eras).`,
-  resolve: (p, src) => rallyWinners(src, p.qid),
+  prompt: (p) => `Name a driver who has won the ${p.name} outright${p.since ? ` since ${p.since}` : ''}`,
+  explain: (p) => `Overall winners of the ${p.name}${p.since ? ` from ${p.since}` : ' in any era'}, from its Wikipedia winners table plus Wikidata.`,
+  resolve: (p, src) => rallyWinners(src, { page: p.page, qid: p.qid, fromYear: p.since }),
 };

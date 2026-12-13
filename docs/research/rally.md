@@ -1,23 +1,42 @@
 # Rally recipes (group `rally`)
 
-Verified live on 2026-12-11. Wikidata models rally *editions* (instance of Q101246533 "rally edition",
-`P3450` = the event, `P1346` = winner), so most recipes are SPARQL over editions. Editions that list more
-than one winner (class winners mixed in, e.g. 2021 Monte Carlo) are skipped by `rallyWinners` so class
-winners are never accepted. Answers always come from the English Wikipedia article title.
+Verified live on 2026-12-11/13. Fix round 1 moved the winner recipes onto the rally's own English
+Wikipedia article: `_helpers.mjs` fetches it once (`action=parse`, cached per session; the engine's
+429/Retry-After backoff is the only retry) and reads every table that has a `Driver`/`Winner`/`Rider`
+(or `Co-driver`) header and a year in the first column. Rowspan/colspan are expanded; with a `Rank`
+column only rank-1 rows count (Monte Carlo and Portugal list WRC-era podiums); "Wins | Driver" summary
+tables are skipped. The first person in a crew cell is the driver. Unlinked winners are kept as
+plain-text answers (no wiki title, so they rank as rare), which keeps the sets complete. Cancelled /
+"Not held" rows and 1931-32 Monte Carlo small-car class winners are dropped.
 
-Not built (data too thin on Wikidata): Pikes Peak winners (no edition items), World RX champions (only ~6 distinct
-champions, most seasons have no winner), ERC champions (no season items), WRC manufacturers' champions (only
-1970-72 stored), surface-based prompts (surface `P765` exists on few editions).
+Event winners are the union of that table and Wikidata edition winners (Q101246533, P3450, P1346,
+single-winner editions only). Wikidata is optional (`catch -> []`); the page is required, so a page
+failure makes the candidate fail and the round substitutes another recipe instead of serving a short set.
+
+Namesake fixes: `TITLE_FIX` maps "Ian Duncan, Baron Duncan of Springbank" (Wikidata, Safari 1994) to
+"Ian Duncan (rally driver)" (title verified to exist) and turns the "Roger Masson" link (a Swiss officer,
+linked from the Tour de Corse co-driver column) into a plain-text answer.
+
+Aliases (`nameAliases`): surname, particle + surname ("de Rooy"), and for "Carlos Sainz Sr." / "Franz
+Wittmann, Sr." the name and surname without the suffix. A bare "Sr."/"Jr." is never an alias. The engine's
+`autoAliases` (Task 5b) does not strip generational suffixes: it only takes the last token when it has
+>= 4 characters, so "Sainz" is not derived from "Carlos Sainz Sr." by the engine.
+
+Not built (data too thin): Pikes Peak, World RX champions, ERC champions, WRC manufacturers' champions,
+surface prompts. Dropped in fix round 1: `rally-wrc-champion-codriver` (no complete live source for the
+champion's co-driver by title season: the "List of World Rally Championship co-drivers" championships
+column stops around 2016, Wikidata P2095 includes non-title partners and has no season qualifiers).
 
 | id | diff | prompt example | source | typical n | easy answer / gem | caveats |
 |---|---|---|---|---|---|---|
-| rally-wrc-drivers-champion | easy | Name a driver who won the WRC drivers' title (FIA Cup for Drivers counts) | Wikidata `P1346` on seasons of WRC (Q7852) | 22 | Sebastien Loeb / Sandro Munari | 2025 champion (Evans) and 2021 not stored on season items; Munari and Alen included as FIA Cup winners (1977-78) |
-| rally-monte-carlo-winner | easy | Name a driver who has won the Monte Carlo Rally outright | edition winners, Q725531 | 29 | Sebastien Ogier / Guy Monraisse | 2022+ editions and many 1950s-70s editions have no winner stored |
-| rally-wrc-driver | easy | Name a driver who has competed in the World Rally Championship | Wikipedia category "World Rally Championship drivers" | ~390 | Sebastien Loeb | 393 answers in smoke when Wikipedia did not 429 (1 of 3 seeds ok) |
-| rally-wrc-event-winner | mid | Name a driver who has won the Rally Finland (1000 Lakes) outright | edition winners; 9 rallies | 18-29 | Ari Vatanen / Rui Madeira | all eras incl. pre-WRC; winners lacking an English article dropped |
-| rally-dakar-winner | mid | Name a driver or rider who won the Dakar Rally in any category | edition winners (multi-winner editions kept: one per class) | 32 | Stephane Peterhansel / Casey Currie | Old editions list only bike winners (car winners like Jacky Ickx missing); 2022, 2024-26 missing |
-| rally-wrc-champion-codriver | mid | Name a co-driver who partnered a WRC drivers' champion | `P2095` of season winners | 21 | Daniel Elena / Timo Hantunen | Missing 2021+ co-drivers (Evans/Martin) |
-| rally-group-b-car | mid | Name a car homologated for Group B rallying | Wikipedia category "Group B cars" | ~21 | Audi Quattro / Lada VFTS | Category fetched OK once (23 members); smoke blocked by 429. Includes road-car homologation specials (Ferrari F40, Porsche 959) |
-| rally-wrc-event-winner-deep | deep | Name a driver who has won the Safari Rally outright | edition winners; Safari, NZ, Australia, Sardegna, Deutschland | 9-15 | Bjorn Waldegard / Joginder Singh | Deutschland only 9 answers |
-| rally-monte-carlo-winner-pre-1980 | deep | Name a driver who won the Monte Carlo Rally outright before 1980 | edition winners, year from edition label | 12 | Sandro Munari / Guy Monraisse | Many pre-1980 editions have no winner stored, so valid answers are missing |
-| rally-erc-event-winner | deep | Name a driver who has won the Rally Poland outright | edition winners; Rally Poland, Islas Canarias, Azores | 9-25 | Mikolaj Marczyk | Azores count borderline (9) |
+| rally-wrc-drivers-champion | easy | Name a driver who won the WRC drivers' title (FIA Cup for Drivers counts) | "World Rally Championship" champions table ∪ Wikidata P1346 on seasons | 24 | Sébastien Loeb / Sandro Munari | page lists Ogier 2025 and Evans 2026 |
+| rally-monte-carlo-winner | easy | Name a driver who has won the Monte Carlo Rally outright | "Monte Carlo Rally" 1911-72 winners table + WRC-era podium tables (rank 1) ∪ Wikidata | 59 | Sébastien Ogier / Guy Monraisse | 1939 ex-aequo co-winner (Joseph Paul) not taken: first person per cell |
+| rally-wrc-driver | easy | Name a notable driver who has started a World Rally Championship event | category "World Rally Championship drivers" | ~393 | Sébastien Loeb | "notable" = has an article in the category |
+| rally-wrc-event-winner | mid | Name a driver who has won the Tour de Corse outright | article tables ∪ Wikidata; 9 rallies | 18-48 | Ari Vatanen / Rui Madeira | Catalunya's article starts in 1988, so its prompt says "since 1988" |
+| rally-dakar-winner | mid | Name a driver or rider who won the Dakar Rally's car, bike, truck or quad category | "Dakar Rally" Cars/Bikes/Trucks and Quads tables, first crew member | 71 | Stéphane Peterhansel / Miloud Ataouat | SSV, T3, Classic and co-drivers deliberately excluded by the prompt; Wikidata not used (would add SSV winners) |
+| rally-wrc-title-car | mid | Name a car model that a driver drove to the WRC drivers' title (1977 onwards) | Car column of the WRC champions table | 26 | Subaru Impreza 555 / Fiat 131 Abarth | link titles such as "Mitsubishi Lancer Evolution" get the version text as alias; engine auto-alias "Rally1" matches both Rally1 cars (both correct) |
+| rally-group-b-car | mid | Name a car homologated or built for Group B (1982-86) | category "Group B cars", F40 dropped, Austin Metro shown as MG Metro 6R4 | 20 | Audi Quattro / Lada VFTS | hand-written aliases (205 T16, 037, S1, 6R4...) |
+| rally-wrc-event-winner-deep | deep | Name a driver who has won the Safari Rally outright | article tables ∪ Wikidata; Safari (main table only), NZ, Australia, Sardegna, Deutschland | 11-41 | Björn Waldegård / Joginder Singh | Australia's article starts 1988; Sardegna 11 (complete, 2004-) |
+| rally-monte-carlo-winner-pre-1980 | deep | Name a driver who won the Monte Carlo Rally outright before 1980 | as Monte Carlo, years < 1980 | 40 | Sandro Munari / Guy Monraisse | |
+| rally-codriver-event-winner | deep | Name a co-driver who has won the Rally Finland (1000 Lakes) outright | Co-driver column of the article table; Finland, Safari, Corse, NZ, Australia, Sardegna | 13-46 | Daniel Elena / Juha Repo | many early co-drivers unlinked (plain text) |
+| rally-erc-event-winner | deep | Name a driver who has won the Rally Poland outright | article tables ∪ Wikidata; Poland, Azores (Rallye Açores), Islas Canarias | 30-108 | Sobiesław Zasada / Genito Ortiz | Poland includes 1921-39 editions |

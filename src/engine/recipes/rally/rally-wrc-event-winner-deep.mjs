@@ -1,11 +1,13 @@
 import { rallyWinners } from './_helpers.mjs';
 
+// Pages verified 2026-12-11; counts are distinct winners.
 const RALLIES = [
-  { name: 'Safari Rally', qid: 'Q281772' },
-  { name: 'Rally New Zealand', qid: 'Q925509' },
-  { name: 'Rally Australia', qid: 'Q782015' },
-  { name: 'Rally Italia Sardegna', qid: 'Q1294855' },
-  { name: 'Rallye Deutschland', qid: 'Q636051' },
+  // Only the main table (the Safari Classic historic rally has its own table).
+  { name: 'Safari Rally', page: 'Safari Rally', tables: /Rally Name/i, qid: 'Q281772' }, // 1953-, ~41
+  { name: 'Rally New Zealand', page: 'Rally New Zealand', qid: 'Q925509' }, // 1969-, ~28
+  { name: 'Rally Australia', page: 'Rally Australia', qid: 'Q782015' }, // 1988-, ~16
+  { name: 'Rally Italia Sardegna', page: 'Rally Italia Sardegna', qid: 'Q1294855' }, // 2004-, ~11
+  { name: 'Rallye Deutschland', page: 'Rallye Deutschland', qid: 'Q636051' },
 ];
 
 export default {
@@ -15,6 +17,6 @@ export default {
   difficulty: 'deep',
   params: (rng) => rng.pick(RALLIES),
   prompt: (p) => `Name a driver who has won the ${p.name} outright`,
-  explain: (p) => `Overall winners of any edition of the ${p.name} per Wikidata.`,
-  resolve: (p, src) => rallyWinners(src, p.qid),
+  explain: (p) => `Overall winners of the ${p.name} in any era, from its Wikipedia winners table plus Wikidata.`,
+  resolve: (p, src) => rallyWinners(src, { page: p.page, qid: p.qid, tables: p.tables }),
 };
