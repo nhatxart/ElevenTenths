@@ -1,4 +1,4 @@
-import { categoryAnswers, countryValues, pick, F1_DRIVER, unionAnswers } from './_helpers.mjs';
+import { categoryAnswers, countryValues, pick, F1_DRIVER, withTeamAliases, withCarAliases, resolveRedirects } from './_helpers.mjs';
 
 const WEC = 'FIA World Endurance Championship drivers';
 
@@ -39,21 +39,30 @@ export default [
     series: 'WEC',
     difficulty: 'mid',
     params: () => ({}),
-    prompt: () => 'Name a team or manufacturer that has entered the FIA World Endurance Championship',
-    explain: () => 'Members of Wikipedia\'s "FIA World Endurance Championship teams" category.',
-    resolve: (p, src) => categoryAnswers(src, ['FIA World Endurance Championship teams']),
+    surnameAliases: false,
+    prompt: () => 'Name a team that has entered the FIA World Endurance Championship',
+    explain: () => 'Members of Wikipedia\'s "FIA World Endurance Championship teams" category; "Racing", "Sport", "in motorsport" etc. are optional.',
+    async resolve(p, src) {
+      return withTeamAliases(await categoryAnswers(src, ['FIA World Endurance Championship teams']));
+    },
   },
   {
     id: 'wec-hypercar-model',
     group: 'endurance',
     series: 'WEC',
     difficulty: 'mid',
+    surnameAliases: false,
     params: () => ({}),
     prompt: () => 'Name a car model built for the Hypercar class (LMH or LMDh) of the WEC era',
-    explain: () => 'Wikipedia categories "Le Mans Hypercars" (LMH) and "Le Mans Daytona h cars" (LMDh).',
+    explain: () => 'Wikipedia categories "Le Mans Hypercars" (LMH) and "Le Mans Daytona h cars" (LMDh); some listed models had not yet raced.',
     async resolve(p, src) {
-      const all = await unionAnswers(src, [['Le Mans Hypercars'], ['Le Mans Daytona h cars']]);
-      return all.filter((a) => !/^Le Mans (Hypercar|Daytona h)$/.test(a.wiki));
+      const [lmh, lmdh] = await Promise.all([
+        categoryAnswers(src, ['Le Mans Hypercars']),
+        categoryAnswers(src, ['Le Mans Daytona h cars']),
+      ]);
+      const seen = new Set();
+      const all = [...lmh, ...lmdh].filter((a) => !/^Le Mans (Hypercar|Daytona h)$/.test(a.wiki) && !seen.has(a.wiki) && seen.add(a.wiki));
+      return withCarAliases(await resolveRedirects(src, all));
     },
   },
 ];
