@@ -13,6 +13,19 @@ Event winners are the union of that table and Wikidata edition winners (Q1012465
 single-winner editions only). Wikidata is optional (`catch -> []`); the page is required, so a page
 failure makes the candidate fail and the round substitutes another recipe instead of serving a short set.
 
+Round 2 hardening: `pageWinners` throws when it parses fewer than `min` winner rows (default 8; Dakar
+and the champions table 40) or when the earliest parsed year is later than the recipe's `earliest`
+(e.g. Monte Carlo 1911, Finland 1951), so a header change fails the candidate instead of silently
+serving the partial Wikidata set; `columnItems` (title cars) throws below its minimum too. Linked titles
+are resolved through one batched `action=query&redirects=1` call per 50 titles (cached per session) and
+merged by canonical title ("Massimo Biasion" -> "Miki Biasion", "Maus"/"Maurice Gatsonides", "Mads
+Ostberg" -> "Mads Østberg", "Markku Alen" -> "Markku Alén"). Plain-text names merge into a linked answer
+when they normalize (diacritics ignored) to its name or a full-name alias; Wikidata labels and English
+alt labels ("Chus Puras") are aliases; one hand alias covers "Eugenio" for "Genito Ortiz". Honorifics in
+plain-text names ("Miss", "Col.", "Sir") move to an alias. Surname-first forms ("Singh Chatthe Jaspreet",
+"Carpinteiro Albino") are left as written: reordering them is not safe in general.
+Unit tests: `tests/rally-helpers.test.mjs`.
+
 Namesake fixes: `TITLE_FIX` maps "Ian Duncan, Baron Duncan of Springbank" (Wikidata, Safari 1994) to
 "Ian Duncan (rally driver)" (title verified to exist) and turns the "Roger Masson" link (a Swiss officer,
 linked from the Tour de Corse co-driver column) into a plain-text answer.

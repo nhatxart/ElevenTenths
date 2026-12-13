@@ -11,7 +11,7 @@ export default {
   prompt: () => "Name a car model that a driver drove to the WRC drivers' title (1977 onwards)",
   explain: () => "Cars of the WRC drivers' champions since 1977 (FIA Cup for Drivers in 1977-78), from Wikipedia's champions table.",
   async resolve(p, src) {
-    const items = await columnItems(src, 'World Rally Championship', /Championship for drivers/i, /^Car$/i);
+    const items = await columnItems(src, 'World Rally Championship', /Championship for drivers/i, /^Car$/i, { min: 40 });
     const byKey = new Map();
     for (const it of items) {
       const key = it.title ?? it.text;

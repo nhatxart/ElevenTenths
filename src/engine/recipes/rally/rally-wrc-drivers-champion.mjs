@@ -13,10 +13,11 @@ export default {
   explain: () => "World Rally Championship drivers' champions since 1977 (1977-78: FIA Cup for Drivers), from Wikipedia plus Wikidata.",
   async resolve(p, src) {
     const [wp, wd] = await Promise.all([
-      pageWinners(src, 'World Rally Championship', { tables: /Championship for drivers/i }),
+      pageWinners(src, 'World Rally Championship', { tables: /Championship for drivers/i, min: 40, earliest: 1977 }),
       src.sparql(`
-        SELECT DISTINCT ?w ?article ?sl WHERE {
+        SELECT DISTINCT ?w ?article ?sl ?label WHERE {
           ?s wdt:P3450 wd:Q7852; wdt:P1346 ?w.
+          OPTIONAL { ?w rdfs:label ?label. FILTER(LANG(?label) = "en") }
           ?w wdt:P31 wd:Q5; wikibase:sitelinks ?sl.
           ${WIKI_ARTICLE}
         }`).then((rows) => toAnswers(rows, src)).catch(() => []),
