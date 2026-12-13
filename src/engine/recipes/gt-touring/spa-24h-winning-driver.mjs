@@ -9,6 +9,6 @@ export default tableRecipe({
   header: /^Year \| Drivers \| Team/,
   col: 1,
   drop: /^World War/,
-  prompt: () => 'Name a driver who won the Spa 24 Hours overall (touring car or GT era, any year)',
-  explain: () => 'Overall winning drivers of the 24 Hours of Spa listed in the Wikipedia winners table (unlinked names omitted).',
+  prompt: () => 'Name a driver who won the 24 Hours of Spa outright (any year since 1924)',
+  explain: () => 'Overall winning drivers of the 24 Hours of Spa, 1924 to date (sports car, touring car and GT eras), from the Wikipedia winners table (unlinked names omitted).',
 });

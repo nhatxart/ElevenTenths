@@ -4,31 +4,39 @@
 // a recipe. Only links to English Wikipedia articles are used as answers.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const pageCache = new Map(); // title -> Promise<html>; pages are shared by several recipes
-export function pageHtml(src, title) {
-  if (!pageCache.has(title)) {
-    const p = fetchPage(src, title);
-    p.catch(() => pageCache.delete(title));
-    pageCache.set(title, p);
+// Parsed tables are cached per sources object (so tests with fake sources never
+// share state) and per page title; several recipes read the same page. Only the
+// extracted table rows are kept, not the whole page HTML, and each per-src cache
+// is bounded. A failed fetch is evicted so the next candidate/day can retry.
+const MAX_PAGES = 16;
+const tableCache = new WeakMap(); // src -> Map<title, Promise<rows[][]>>
+export function pageTables(src, title) {
+  let m = tableCache.get(src);
+  if (!m) tableCache.set(src, (m = new Map()));
+  if (!m.has(title)) {
+    const p = fetchPage(src, title).then(parseTables);
+    p.catch(() => { if (m.get(title) === p) m.delete(title); });
+    m.set(title, p);
+    while (m.size > MAX_PAGES) m.delete(m.keys().next().value);
   }
-  return pageCache.get(title);
+  return m.get(title);
 }
 
+// One parse call. HTTP-level failures (429 with Retry-After backoff, timeouts,
+// 5xx) are already retried by src.json, so they are not retried again here: fail
+// fast and let the engine substitute the next candidate. The single extra attempt
+// is for MediaWiki's transient API errors (maxlag, readonly, internal), which come
+// back as HTTP 200 with an `error` object and are invisible to src.json.
+const TRANSIENT_API = /^(maxlag|readonly|internal_api_error|ratelimited)/;
 async function fetchPage(src, title) {
-  const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(title)}&prop=text&format=json&formatversion=2&redirects=1&origin=*`;
-  let err;
-  for (let i = 0; i < 5; i++) {
-    try {
-      const d = await src.json(url);
-      if (!d?.parse?.text) throw new Error(`no parse text for ${title}`);
-      return d.parse.text;
-    } catch (e) {
-      err = e;
-      if (e?.status === 429 || e?.retryable) await sleep(2000 * (i + 1));
-      else throw e;
-    }
+  const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(title)}&prop=text&format=json&formatversion=2&redirects=1&disablelimitreport=1&disableeditsection=1&disabletoc=1&origin=*`;
+  for (let i = 0; ; i++) {
+    const d = await src.json(url);
+    if (d?.parse?.text) return d.parse.text;
+    const code = String(d?.error?.code ?? '');
+    if (i === 0 && TRANSIENT_API.test(code)) { await sleep(1500); continue; }
+    throw new Error(`no parse text for ${title}${code ? ` (${code})` : ''}`);
   }
-  throw err;
 }
 
 export const stripTags = (s) =>
@@ -84,7 +92,7 @@ export function toAnswers(links, { name = baseName, useText = false } = {}) {
 
 // Links from column `col` (index) of the rows whose header matches `re`.
 export async function columnLinks(src, page, headerRe, col, { rowFilter } = {}) {
-  const t = findTable(parseTables(await pageHtml(src, page)), headerRe);
+  const t = findTable(await pageTables(src, page), headerRe);
   if (!t) throw new Error(`table not found on ${page}: ${headerRe}`);
   const links = [];
   for (const row of t.slice(1)) {
@@ -109,7 +117,7 @@ export function tableRecipe(cfg) {
     prompt,
     explain,
     async resolve(p, src) {
-      const t = findTable(parseTables(await pageHtml(src, page)), header);
+      const t = findTable(await pageTables(src, page), header);
       if (!t) throw new Error(`table not found on ${page}`);
       const links = [];
       const plain = [];
@@ -128,7 +136,7 @@ export function tableRecipe(cfg) {
         links.push(...ls);
         // Unlinked cell (e.g. a car without its own article): keep its text, no wiki title.
         if (textFallback && !ls.length) {
-          const txt = stripTags(cell);
+          const txt = (name ?? baseName)(stripTags(cell));
           if (txt && !/^[-–—?]+$/.test(txt)) plain.push(txt);
         }
       }
