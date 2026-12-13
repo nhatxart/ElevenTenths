@@ -104,6 +104,51 @@ const allowance = (len) => (len < 4 ? 0 : len < 8 ? 1 : 2);
 const pop = (a) => a.popularity ?? 0;
 const miss = (input) => ({ ok: false, input, tier: 'barriers', points: 0, corrected: false });
 
+// Word tokens in normalized spelling ("McLaren 720S" -> ["mclaren", "720s"]).
+const tokenize = (s) => String(s ?? '')
+  .normalize('NFKD')
+  .replace(/[̀-ͯ]/g, '')
+  .toLowerCase()
+  .replace(/&/g, ' and ')
+  .split(/[^a-z0-9]+/)
+  .filter(Boolean);
+
+// Tokens a typo must never change: anything with a digit ("963", "570s", "t16", "2024") and short
+// all-consonant codes ("DFR", "GT"). Changing one of these names a different car, game or year.
+const isProtected = (t) => /\d/.test(t) || (t.length <= 4 && /^[a-z]+$/.test(t) && !/[aeiou]/.test(t));
+
+// Is token A[i] matched exactly in B, allowing for spacing ("GT 5" vs "GT5", "720 S" vs "720S")?
+// True when some run of up to 3 adjacent tokens around A[i] spells the same as a run in B.
+function matchedIn(A, i, B) {
+  const runs = new Set();
+  for (let s = 0; s < B.length; s++) for (let e = s; e < Math.min(B.length, s + 3); e++) runs.add(B.slice(s, e + 1).join(''));
+  for (let s = Math.max(0, i - 2); s <= i; s++) {
+    for (let e = i; e < Math.min(A.length, s + 3); e++) if (runs.has(A.slice(s, e + 1).join(''))) return true;
+  }
+  return false;
+}
+
+const SUBTITLE_RE = /^(.+?)(?::\s+|\s+[–—-]\s+)(.+)$/;
+
+// May an input be fuzzily corrected to this key? Every protected token on either side must have
+// an exact counterpart on the other. One conservative exception: the input may leave out the
+// key's number when the key has a real subtitle and the input names that subtitle in full
+// ("Asphalt Airborne" for "Asphalt 8: Airborne"). Edition tags do not count as subtitles.
+function fuzzyAllowed(inTok, keyRaw) {
+  const keyTok = tokenize(keyRaw);
+  for (let i = 0; i < inTok.length; i++) if (isProtected(inTok[i]) && !matchedIn(inTok, i, keyTok)) return false;
+  const missing = keyTok.filter((t, i) => isProtected(t) && !matchedIn(keyTok, i, inTok));
+  if (!missing.length) return true;
+  if (inTok.some(isProtected)) return false;
+  const sub = SUBTITLE_RE.exec(stripParen(keyRaw));
+  if (!sub || EDITION_RE.test(sub[2].trim())) return false;
+  const before = new Set(tokenize(sub[1]));
+  const rest = tokenize(sub[2]);
+  return missing.every((t) => before.has(t)) && rest.length > 0 && rest.every((t) => inTok.includes(t));
+}
+
+const YEAR_RE = /^(?:19|20)\d\d$/;
+
 export function judge(round, input) {
   const raw = typeof input === 'string' ? input : String(input ?? '');
   const trimmed = raw.trim();
@@ -112,28 +157,52 @@ export function judge(round, input) {
   if (!n) return miss(raw);
   const answers = (round && round.answers) || [];
 
-  const candidates = answers.map((a) => ({
-    a,
-    keys: [...new Set([a.answer, ...(a.aliases || [])].map(normalize).filter(Boolean))],
-  }));
+  const candidates = answers.map((a) => {
+    const keys = new Map();
+    for (const k of [a.answer, ...(a.aliases || [])]) {
+      const nk = normalize(k);
+      if (nk && !keys.has(nk)) keys.set(nk, k);
+    }
+    return { a, name: normalize(a.answer), keys };
+  });
   const hit = (a, corrected) => ({ ok: true, input: raw, answer: a, tier: a.tier, points: a.points, corrected });
+  const mostPopular = (pred) => {
+    let best = null;
+    for (const c of candidates) if (pred(c) && (!best || pop(c.a) > pop(best))) best = c.a;
+    return best;
+  };
 
-  let best = null;
-  for (const { a, keys } of candidates) {
-    if (keys.includes(n) && (!best || pop(a) > pop(best))) best = a;
-  }
+  // 1. The input is exactly an answer's name: that answer wins, even over a more popular
+  //    answer that has the same text as an alias.
+  let best = mostPopular((c) => c.name === n);
   if (best) return hit(best, false);
+  // 2. Exact alias; an ambiguous alias (a shared surname) goes to the most popular answer.
+  best = mostPopular((c) => c.keys.has(n));
+  if (best) return hit(best, false);
+
+  const inTok = tokenize(trimmed);
+  // 3. A year plus a yearless alias ("2023 Brazilian Grand Prix") matches an answer whose own
+  //    name carries that year ("2023 São Paulo Grand Prix"), and no other year.
+  const years = inTok.filter((t) => YEAR_RE.test(t));
+  if (years.length === 1) {
+    const rest = normalize(inTok.filter((t) => t !== years[0]).join(''));
+    best = rest && mostPopular((c) => c.keys.has(rest) && tokenize(c.a.answer).includes(years[0]));
+    if (best) return hit(best, false);
+  }
+
   // A bare stop word ("engine", "circuit", "racing") is never fuzzy-credited: it is one edit
   // away from short answers such as "H engine" or "V engine". Exact matches above still count.
   if (trimmed.split(/\s+/).every((w) => GENERIC.has(normalize(w)))) return miss(raw);
 
+  // 4. Fuzzy: a small edit distance, and never across a changed number or short code.
+  best = null;
   let bestDist = Infinity;
   for (const { a, keys } of candidates) {
     let d = Infinity;
-    for (const k of keys) {
+    for (const [k, kRaw] of keys) {
       const lim = allowance(Math.min(n.length, k.length));
       const dist = levenshtein(n, k, lim);
-      if (dist <= lim && dist < d) d = dist;
+      if (dist <= lim && dist < d && fuzzyAllowed(inTok, kRaw)) d = dist;
     }
     if (d < bestDist || (d === bestDist && best && pop(a) > pop(best))) {
       if (d !== Infinity) { bestDist = d; best = a; }
@@ -141,4 +210,3 @@ export function judge(round, input) {
   }
   return best ? hit(best, true) : miss(raw);
 }
-

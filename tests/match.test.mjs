@@ -177,3 +177,90 @@ test('a bare stop word is never fuzzy-credited, but still matches exactly', () =
   assert.equal(judge(r, 'H engne').answer.answer, 'H engine'); // ordinary typos still fuzzy-match
   assert.equal(judge({ answers: [{ answer: 'Speedway', tier: 'green', points: 30 }] }, 'speedway').ok, true);
 });
+
+// --- Beta findings: fuzzy correction must never cross a change in numbers or short codes. ---
+
+const one = (answer, extra) => ({ answers: [mk(answer, extra)] });
+const accepts = (r, input, expected) => {
+  const j = judge(r, input);
+  assert.equal(j.ok, true, `${input} should be accepted`);
+  assert.equal(j.answer.answer, expected, input);
+};
+const rejects = (r, input) => assert.equal(judge(r, input).ok, false, `${input} should be rejected`);
+
+test('fuzzy: a different model number or code is rejected, a typo in the words is not', () => {
+  const cases = [
+    ['McLaren 720S', {}, 'McLaren 570S', 'McLarn 720S'],
+    ['Porsche 963', {}, 'Porsche 962', 'Porshe 963'],
+    ['Cosworth DFR', {}, 'Cosworth DFW', 'Cosworht DFR'],
+    ['Peugeot 205', { aliases: ['Peugeot 205 T16'] }, 'Peugeot 206 T16', 'Peugot 205 T16'],
+    ['Mario Kart 8', {}, 'Mario Kart 9', 'Mario Cart 8'],
+    ['Gran Turismo 5', { aliases: ['GT5'] }, 'GT3', 'Gran Tursimo 5'],
+    ['Asphalt 8: Airborne', {}, 'Asphalt 10', 'Asphallt 8'],
+  ];
+  for (const [answer, extra, wrong, typo] of cases) {
+    const r = one(answer, extra);
+    rejects(r, wrong);
+    accepts(r, typo, answer);
+    assert.equal(judge(r, typo).corrected, true, typo);
+  }
+});
+
+test('fuzzy: an extra number the key lacks is rejected', () => {
+  const r = one('Daytona USA');
+  rejects(r, 'Daytona USA 3');
+  rejects(r, 'Daytona USA 2');
+  accepts(r, 'Daytonna USA', 'Daytona USA');
+});
+
+test('fuzzy: a year-prefixed event does not slide to another year', () => {
+  const name = 'Monaco Grand Prix';
+  const r = one('2024 Monaco Grand Prix', { aliases: [name, `${name} 2024`, 'Monaco GP', '2024 Monaco GP', 'Monaco 2024'] });
+  rejects(r, '2023 Monaco');
+  rejects(r, '2023 Monaco GP');
+  accepts(r, '2024 Monacco GP', '2024 Monaco Grand Prix');
+});
+
+test('fuzzy: a missing number is rejected unless the subtitle names the game', () => {
+  rejects(one('Gran Turismo 3'), 'Gran Turismo');
+  rejects(one('Mario Kart 8'), 'Mario Kart');
+  accepts(one('Asphalt 8: Airborne'), 'Asphalt Airborne', 'Asphalt 8: Airborne');
+  // An edition tag is not a distinguishing subtitle.
+  rejects(one('Forza Horizon 4 - Ultimate Edition'), 'Forza Horizon Ultimate Edition');
+});
+
+test('fuzzy: ordinary word typos are still corrected', () => {
+  accepts(one('Lewis Hamilton'), 'Hamiltn', 'Lewis Hamilton');
+  accepts(one('Sébastien Loeb'), 'Sebastian Loeb', 'Sébastien Loeb');
+  accepts(one('Timo Scheider'), 'Timo Schneider', 'Timo Scheider');
+  accepts({ answers: [mk('H engine'), mk('V engine')] }, 'H engne', 'H engine');
+  accepts(one('Gran Turismo 3: A-Spec'), 'Gran Turismmo 3', 'Gran Turismo 3: A-Spec');
+});
+
+test('a spacing difference around a number is not a different number', () => {
+  accepts(one('Gran Turismo 5', { aliases: ['GT5'] }), 'GT 5', 'Gran Turismo 5');
+  accepts(one('McLaren 720S'), 'Mclaren 720 S', 'McLaren 720S');
+});
+
+test('an exact name beats another answer\'s alias, however popular', () => {
+  const r = { answers: [
+    { answer: 'Senna', popularity: 1, tier: 'purple', points: 85 },
+    { answer: 'Ayrton Senna', aliases: ['Senna'], popularity: 999, tier: 'yellow', points: 10 },
+  ] };
+  const j = judge(r, 'senna');
+  assert.equal(j.answer.answer, 'Senna');
+  assert.equal(j.corrected, false);
+  assert.equal(judge(r, 'Ayrton Senna').answer.answer, 'Ayrton Senna');
+});
+
+test('a year plus a yearless alias matches the answer of that year only', () => {
+  const sp = (year) => mk(`${year} São Paulo Grand Prix`, {
+    aliases: ['Brazilian Grand Prix', 'Brazilian GP', 'São Paulo Grand Prix', `São Paulo Grand Prix ${year}`, 'São Paulo GP', `${year} São Paulo GP`],
+  });
+  const r = { answers: [sp(2023), mk('2024 Monaco Grand Prix', { aliases: ['Monaco GP'] })] };
+  accepts(r, '2023 Brazilian Grand Prix', '2023 São Paulo Grand Prix');
+  accepts(r, 'Brazilian GP 2023', '2023 São Paulo Grand Prix');
+  rejects(r, '2024 Brazilian Grand Prix');
+  rejects(r, '2023 Monaco GP');
+  accepts(r, '2024 Monaco GP', '2024 Monaco Grand Prix');
+});
