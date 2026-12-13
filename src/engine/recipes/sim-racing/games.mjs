@@ -55,12 +55,14 @@ const PLATFORMS = [
 const GENRES = [
   { prompt: 'Name a kart racing game', filter: '?item wdt:P136/wdt:P279* wd:Q18759108 .', what: 'kart racing games' },
   // Arcade classics (Out Run, Daytona USA, Sega Rally, Ridge Racer) are tagged racing + arcade cabinet.
-  { prompt: 'Name a racing video game released in arcades', filter: `${RACING} ?item wdt:P400 wd:Q192851 .`, exclude: ['Tux Racer', 'Excitebike'], what: 'racing games released on arcade machines' },
+  { prompt: 'Name a racing video game released in arcades', filter: `${RACING} ?item wdt:P400 wd:Q192851 .`, what: 'racing games released on arcade machines' },
 ];
-const DECADES = [
-  { name: '1980s', a: 1980, b: 1989 }, { name: '1990s', a: 1990, b: 1999 },
-  { name: '2000s', a: 2000, b: 2009 }, { name: '2010s', a: 2010, b: 2019 },
+// Half-decades keep every range under about 400 games, so no arbitrary cut is needed.
+const PERIODS = [
+  { a: 1970, b: 1989 }, { a: 1990, b: 1994 }, { a: 1995, b: 1999 }, { a: 2000, b: 2004 },
+  { a: 2005, b: 2009 }, { a: 2010, b: 2014 }, { a: 2015, b: 2019 },
 ];
+
 
 export default [
   mk({
@@ -96,13 +98,13 @@ export default [
     params: (rng) => rng.pick(GENRES),
     prompt: (p) => p.prompt,
     explain: (p) => `Wikidata ${p.what} with an English Wikipedia article.`,
-    resolve: (p, src) => games(src, p.filter, { exclude: p.exclude }),
+    resolve: (p, src) => games(src, p.filter),
   }),
   mk({
     id: 'sim-racing-game-by-decade', series: 'Racing games', difficulty: 'mid',
-    params: (rng) => rng.pick(DECADES),
-    prompt: (p) => `Name a racing video game first released in the ${p.name}`,
-    explain: (p) => `Racing games whose earliest Wikidata release date falls in ${p.a}-${p.b}; ports and re-releases do not count. Capped at the 590 most widely covered.`,
+    params: (rng) => rng.pick(PERIODS),
+    prompt: (p) => `Name a racing video game first released between ${p.a} and ${p.b}`,
+    explain: (p) => `Racing games whose earliest Wikidata release date falls in ${p.a}-${p.b}; ports and re-releases do not count.`,
     resolve: (p, src) => gamesFirstReleasedBetween(src, RACING, p.a, p.b),
   }),
   mk({
