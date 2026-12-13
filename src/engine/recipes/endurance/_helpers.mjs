@@ -91,10 +91,12 @@ export async function lemansWinners(src, { where = '' } = {}) {
   const tplUrl = `https://en.wikipedia.org/w/api.php?action=query&generator=links&titles=${encodeURIComponent(LM_TEMPLATE)}&gpllimit=max&gplnamespace=0&redirects=1&format=json&formatversion=2&origin=*`;
   const [main, tpl] = await Promise.all([
     categoryAnswers(src, [LM_CAT], { where }),
-    src.json(tplUrl).catch(() => null),
+    src.json(tplUrl),
   ]);
+  const links = tpl?.query?.pages;
+  if (!Array.isArray(links) || links.length === 0) throw new Error('lemansWinners: winners navbox returned no links');
   const have = new Set(main.map((a) => a.wiki));
-  const extra = (tpl?.query?.pages ?? [])
+  const extra = links
     .map((l) => l.title)
     .filter((t) => !have.has(t) && !/^(List of|24 Hours|Le Mans|Template:)/.test(t))
     .slice(0, 60);
@@ -106,10 +108,8 @@ export async function lemansWinners(src, { where = '' } = {}) {
   ?item wdt:P31 wd:Q5. ?item wikibase:sitelinks ?sitelinks.
   ${where}
 } LIMIT 100`;
-  try {
-    const more = rowsToAnswers(src, await src.sparql(q), /^(List of|Template:|Category:)/);
-    return [...main, ...more.filter((a) => !have.has(a.wiki))];
-  } catch { return main; }
+  const more = rowsToAnswers(src, await src.sparql(q), /^(List of|Template:|Category:)/);
+  return [...main, ...more.filter((a) => !have.has(a.wiki))];
 }
 
 /** Plain Wikipedia category listing (no SPARQL); for categories where the WDQS join is slow. */
@@ -119,61 +119,85 @@ export async function wikiCategoryAnswers(src, cat, { deny } = {}) {
 }
 
 /**
- * Some category members are redirects (e.g. Alpine A480 -> Rebellion R13). Resolve them with
- * batched redirects=1 queries: the answer text stays, `wiki` points at the target so that the
- * gem fact and popularity are right.
+ * Some category members are redirects (e.g. Alpine A480 -> Rebellion R13). Their gem fact and
+ * popularity would describe a different car, so redirect-only entries are excluded. Batches run in
+ * parallel (the source layer throttles); a failed batch fails the recipe.
  */
 export async function resolveRedirects(src, answers) {
-  const byTitle = new Map(answers.map((a) => [a.wiki, a]));
-  const titles = [...byTitle.keys()];
-  for (let i = 0; i < titles.length; i += 50) {
-    const batch = titles.slice(i, i + 50);
-    try {
-      const d = await src.json(`https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(batch.join('|'))}&redirects=1&format=json&formatversion=2&origin=*`);
-      for (const r of d?.query?.redirects ?? []) {
-        const a = byTitle.get(r.from);
-        if (a) { a.wiki = r.to; delete a.sitelinks; delete a.popularity; }
-      }
-    } catch { /* keep the unresolved titles */ }
-  }
-  return answers;
+  const titles = answers.map((a) => a.wiki);
+  const batches = [];
+  for (let i = 0; i < titles.length; i += 50) batches.push(titles.slice(i, i + 50));
+  const results = await Promise.all(batches.map((batch) =>
+    src.json(`https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(batch.join('|'))}&redirects=1&format=json&formatversion=2&origin=*`)));
+  const redirected = new Set();
+  for (const d of results) for (const r of d?.query?.redirects ?? []) redirected.add(r.from);
+  return answers.filter((a) => !redirected.has(a.wiki));
 }
 
 /** Aliases for team names: strip "in motorsport", "Racing", "Sport", "GmbH", "Team", "Competition"... */
 const TEAM_NOISE = /^(racing|motorsports?|sport|sports|team|gmbh|competition|compétition|competizione|corse|cars|engineering|limited|ltd|group|in|and|&)$/i;
 const TEAM_PREFIX = /^(scuderia|écurie|ecurie|équipe|equipe|team|automobiles|automobili)$/i;
+const DANGLING = /^(of|for|de|the|and|&)$/i;
+// Generic words that must never become a standalone alias.
+const TOKEN_STOP = new Set(['speed', 'class', 'star', 'total', 'pro', 'martin', 'heart', 'racing', 'sport', 'sports', 'motorsport',
+  'motorsports', 'power', 'international', 'engineering', 'competition', 'compétition', 'group', 'team', 'cars', 'corse', 'limited']);
+// Car makes (normalisation list, not answers): a team named after a make also answers to the make.
+const MAKES = ['Aston Martin', 'Alfa Romeo', 'Audi', 'BMW', 'Bentley', 'Cadillac', 'Chevrolet', 'Corvette', 'Ferrari', 'Ford', 'Genesis',
+  'Honda', 'Jaguar', 'Lamborghini', 'Lexus', 'Lotus', 'Maserati', 'Mazda', 'McLaren', 'Mercedes', 'Nissan', 'Peugeot', 'Porsche',
+  'Renault', 'Toyota', 'Alpine', 'Acura', 'Matra', 'Talbot', 'Volkswagen'];
+// Works teams whose name does not contain the make (team -> make it raced for).
+const TEAM_MAKE = { nismo: 'Nissan', mazdaspeed: 'Mazda', 'af corse': 'Ferrari', signatech: 'Alpine', 'joest racing': 'Audi',
+  'chip ganassi racing': ['Ford', 'Cadillac'], 'corvette racing': 'Chevrolet' };
 export function teamAliases(name) {
   const out = new Set();
   let t = name.replace(/ in motorsport$/i, '').trim();
   if (t !== name) out.add(t);
+  if (/^the /i.test(t)) out.add(t.replace(/^the /i, ''));
   let toks = t.split(/\s+/);
+  const before = toks;
   while (toks.length > 1 && TEAM_NOISE.test(toks[toks.length - 1])) toks = toks.slice(0, -1);
+  if (DANGLING.test(toks[toks.length - 1])) toks = before; // "The Heart of Racing": keep the suffix
   while (toks.length > 1 && TEAM_PREFIX.test(toks[0])) toks = toks.slice(1);
   const core = toks.join(' ');
-  if (core && core !== name) out.add(core);
-  // "Chip Ganassi Racing" -> "Ganassi" (only when a suffix was stripped and 2+ words remain)
-  if (toks.length >= 2 && core !== name) out.add(toks[toks.length - 1]);
-  const ascii = core.normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (core && core !== name && !DANGLING.test(toks[toks.length - 1])) out.add(core);
+  // "Chip Ganassi Racing" -> "Ganassi": surname-like last token, only after a stripped suffix
+  const last = toks[toks.length - 1];
+  if (toks.length === 2 && toks !== before && last.length >= 5 && !TOKEN_STOP.has(last.toLowerCase()) && /^\p{Lu}/u.test(last)) out.add(last);
+  const ascii = core.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   if (ascii !== core) out.add(ascii);
+  // make aliases
+  const lower = core.toLowerCase();
+  for (const make of MAKES) {
+    const m = make.toLowerCase();
+    if (lower === m || lower.startsWith(m + ' ') || lower.startsWith(m + '-')) out.add(make);
+  }
+  const mapped = TEAM_MAKE[name.toLowerCase()] ?? TEAM_MAKE[lower];
+  for (const m of [].concat(mapped ?? [])) out.add(m);
   return [...out].filter((x) => x.length >= 3 && x !== name && !TEAM_NOISE.test(x));
 }
 export const withTeamAliases = (answers) =>
   answers.map((a) => ({ ...a, aliases: [...new Set([...(a.aliases ?? []), ...teamAliases(a.answer)])] }));
 
 /** Aliases for car models: drop noise tokens (Hybrid, LMH, SCG ...) and add the bare model code. */
-const CAR_NOISE = new Set(['hybrid', 'lmh', 'lmdh', 'lmh-c', 'amr-lmh', 'lmp1', 'lmp2', 'gtp', 'scg', 'vandervell', 'tipo']);
+const CLASS_NOISE = new Set(['hybrid', 'lmh', 'lmdh', 'lmh-c', 'amr-lmh', 'lmp1', 'lmp2', 'gtp']);
+const BRAND_NOISE = new Set(['scg', 'vandervell']);
 export function carAliases(name) {
   const out = new Set();
   const toks = name.split(/\s+/);
-  const cleaned = toks.filter((t) => !CAR_NOISE.has(t.toLowerCase()));
-  if (cleaned.length && cleaned.length < toks.length) out.add(cleaned.join(' '));
-  // also without a leading "Scuderia Cameron" style prefix is handled by the title itself
-  const last = cleaned[cleaned.length - 1];
-  if (cleaned.length >= 2 && last && /\d/.test(last) && last.length >= 3) {
+  const soft = toks.filter((t) => !CLASS_NOISE.has(t.toLowerCase()));
+  if (soft.length < toks.length) out.add(soft.join(' ')); // "Isotta Fraschini Tipo 6", "Glickenhaus SCG 007"
+  // "Tipo" is noise only when not followed by a number
+  const full = soft.filter((t, i) => !BRAND_NOISE.has(t.toLowerCase()) && !(t.toLowerCase() === 'tipo' && !/^\d/.test(soft[i + 1] ?? '')));
+  if (full.length < toks.length) out.add(full.join(' '));
+  const last = full[full.length - 1];
+  if (full.length >= 2 && last && /\d/.test(last) && /[A-Za-z]/.test(last) && last.length >= 3) {
     out.add(last);
-    out.add(`${cleaned[0]} ${last}`); // "Toyota GR010", "Glickenhaus 007"
+    out.add(`${full[0]} ${last}`); // "Toyota GR010", "Glickenhaus 007"
   }
-  return [...out].filter((x) => x !== name);
+  // "Aston Martin Valkyrie AMR-LMH" -> "Valkyrie" (distinctive word followed by class noise)
+  const lastSoft = soft[soft.length - 1];
+  if (soft.length < toks.length && soft.length >= 2 && /^\p{Lu}[\p{L}]{5,}$/u.test(lastSoft) && !TOKEN_STOP.has(lastSoft.toLowerCase())) out.add(lastSoft);
+  return [...out].filter((x) => x !== name && x.length >= 3);
 }
 export const withCarAliases = (answers) =>
   answers.map((a) => ({ ...a, aliases: [...new Set([...(a.aliases ?? []), ...carAliases(a.answer)])] }));
