@@ -44,11 +44,12 @@ const isGenericPhrase = (p) => String(p).split(/\s+/).filter(Boolean).every((w) 
 const EDITION_RE = /^(a-spec|prologue|remastered|deluxe|gold|edition|ultimate|complete|special)/i;
 const ENDS_NUMBERED = /(?:\d|\b(?:[IVXLC]{2,}|[IVX]))$/;
 
-export function autoAliases(answer, wiki) {
+// opts.surname=false disables only the last-token alias (generic words such as "France" or "Engine").
+export function autoAliases(answer, wiki, { surname = true } = {}) {
   const out = [];
   const base = stripParen(answer);
   const tokens = base.split(/\s+/).filter(Boolean);
-  if (tokens.length > 1) {
+  if (surname && tokens.length > 1) {
     const last = tokens[tokens.length - 1];
     if (last.length >= 4 && !isGenericPhrase(last)) out.push(last);
   }

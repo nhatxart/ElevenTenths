@@ -168,11 +168,12 @@ function guardSrc(obj, signal) {
 // most popular answer. A shared MULTI-word auto alias ("Need for Speed") is dropped, whether the
 // other claimant got it from an auto alias, a recipe alias or its own name. Recipe aliases are
 // never dropped.
-function addAutoAliases(answers) {
+// `surname === false` (recipe.surnameAliases === false) skips the last-token alias.
+function addAutoAliases(answers, surname = true) {
   const names = answers.map((a) => normalize(a.answer));
   const autos = answers.map((a, i) => {
     const own = new Set([names[i], ...a.aliases.map(normalize)]);
-    return autoAliases(a.answer, a.wiki).filter((x) => !own.has(normalize(x)));
+    return autoAliases(a.answer, a.wiki, { surname }).filter((x) => !own.has(normalize(x)));
   });
   const claims = new Map();
   const claim = (k, i) => { if (k) claims.set(k, (claims.get(k) ?? new Set()).add(i)); };
@@ -218,7 +219,7 @@ export async function resolveCandidate({ recipe, params }, src, { signal } = {})
   if (answers.length < min || answers.length > MAX_ANSWERS) {
     throw new RangeError(`${recipe.id}: ${answers.length} answers (need ${min}-${MAX_ANSWERS})`);
   }
-  addAutoAliases(answers);
+  addAutoAliases(answers, recipe.surnameAliases !== false);
   await addPopularity(answers, guarded);
   stop();
 

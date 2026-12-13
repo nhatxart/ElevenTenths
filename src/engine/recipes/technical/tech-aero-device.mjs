@@ -1,0 +1,38 @@
+import { members, toAnswers } from './_helpers.mjs';
+
+// Wikipedia has no clean racing-aero category, so three motorsport categories are merged and
+// filtered to aerodynamic pages by title pattern; the deny-list removes aero-adjacent noise.
+export const AERO_RE = /aerodynamic|bargeboard|diffuser|downforce|drag reduction|ground effect|gurney|roof flap|spoiler|undertray|nolder|drafting|monkey seat|splitter|\bwing\b|venturi|vortex/i;
+export const DENY = new Set(['Ground effect (aerodynamics)', 'Aerodynamics']);
+const SOURCES = ['Motorsport terminology', 'Auto racing equipment', 'Formula One'];
+const RENAME = { 'Spoiler (car)': 'Spoiler', 'Diffuser (automotive)': 'Diffuser', 'Bargeboard (aerodynamics)': 'Bargeboard', 'Drafting (aerodynamics)': 'Drafting', 'Ground effect (cars)': 'Ground effect' };
+const ALIASES = {
+  'Spoiler (car)': ['Wing', 'Rear wing', 'Front wing', 'Aerofoil', 'Car wing', 'Aero wing'],
+  'Diffuser (automotive)': ['Rear diffuser', 'Splitter', 'Front splitter', 'Blown diffuser', 'Double diffuser'],
+  'Drag reduction system': ['DRS', 'Drag reduction'],
+  'Gurney flap': ['Gurney', 'Gurney lip'],
+  'Ground effect (cars)': ['Venturi tunnels', 'Ground-effect'],
+  'Bargeboard (aerodynamics)': ['Barge board', 'Bargeboards'],
+  'Undertray': ['Floor', 'Underfloor', 'Flat bottom', 'Under tray'],
+  'Downforce': ['Aero downforce', 'Aerodynamic downforce'],
+  'Drafting (aerodynamics)': ['Slipstream', 'Slipstreaming', 'Tow'],
+  'Roof flap': ['Roof flaps'],
+  'Nolder': ['Nolder lip'],
+  'Monkey seat': ['Monkey-seat'],
+};
+
+export default {
+  id: 'tech-aero-device',
+  group: 'technical',
+  series: 'Engineering',
+  difficulty: 'easy',
+  surnameAliases: false,
+  params: () => ({}),
+  prompt: () => 'Name an aerodynamic device, feature or concept used on racing cars',
+  explain: () => 'Aero pages from Wikipedia categories "Motorsport terminology", "Auto racing equipment" and "Formula One", filtered by title.',
+  async resolve(p, src) {
+    const seen = new Set();
+    for (const c of SOURCES) for (const t of await members(src, c)) if (!DENY.has(t) && AERO_RE.test(t)) seen.add(t);
+    return toAnswers([...seen], { rename: (t) => RENAME[t] ?? t, aliases: ALIASES });
+  },
+};

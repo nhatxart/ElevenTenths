@@ -506,3 +506,15 @@ test('shared surname goes to the more popular answer (Schumacher, Hill)', async 
   assert.equal(judge({ answers: out.answers }, 'Schumacher').answer.answer, 'Michael Schumacher');
   assert.equal(judge({ answers: out.answers }, 'Hill').answer.answer, 'Damon Hill');
 });
+
+test('recipe surnameAliases:false drops the last-token auto alias only', async () => {
+  const mk = (extra) => mkRecipe('sn', 'open-wheel', 'easy', async () => [
+    ...answers(10, 'Pad'),
+    { answer: 'Max Verstappen', wiki: 'Max Verstappen' },
+  ], extra);
+  const on = await resolveCandidate({ recipe: mk({}), params: {}, prompt: 'x' }, fakeSrc());
+  const off = await resolveCandidate({ recipe: mk({ surnameAliases: false }), params: {}, prompt: 'x' }, fakeSrc());
+  const al = (r) => r.answers.find((a) => a.answer === 'Max Verstappen').aliases;
+  assert.ok(al(on).includes('Verstappen'));
+  assert.ok(!al(off).includes('Verstappen'));
+});

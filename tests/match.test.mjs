@@ -161,3 +161,12 @@ test('autoAliases: driver surnames are not stop words; Formula C is not numbered
   assert.ok(autoAliases('Gran Turismo IV: Something Else').includes('Gran Turismo IV'));
   assert.ok(autoAliases('Gran Turismo 3: Something Else').includes('Gran Turismo 3'));
 });
+
+test('autoAliases: surname:false disables only the last-token alias', () => {
+  assert.ok(autoAliases('Max Verstappen').includes('Verstappen'));
+  assert.ok(!autoAliases('Max Verstappen', undefined, { surname: false }).includes('Verstappen'));
+  const a = autoAliases('Silverstone Circuit', undefined, { surname: false });
+  assert.ok(a.includes('Silverstone'), 'suffix stripping stays');
+  const w = autoAliases('Flat-six engine', 'Flat-six engine (motor)', { surname: false });
+  assert.ok(!w.includes('engine'));
+});

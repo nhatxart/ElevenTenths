@@ -1,17 +1,6 @@
-// Constructors entered in a given World Championship season (Jolpica /{year}/constructors).
-// Two recipes share this logic: modern seasons (mid) and 1950-1979 seasons (deep).
-// Years verified live to return 8+ constructors (see docs/research/technical.md).
-import { constructorAnswers } from './_helpers-constructors.mjs';
+import { seasonRecipe } from './_constructors.mjs';
 
-export const MODERN_YEARS = [1990, 1993, 1996, 1999, 2002, 2005, 2008, 2010, 2012, 2014, 2016, 2018, 2020];
+// Seasons 1980-2026 each list 10+ constructors on Jolpica (checked live 2026-12).
+export const MODERN_YEARS = [1982, 1986, 1990, 1993, 1996, 1999, 2002, 2005, 2008, 2010, 2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026];
 
-export default {
-  id: 'tech-f1-constructor-season-modern',
-  group: 'technical',
-  series: 'F1',
-  difficulty: 'mid',
-  params: (rng) => ({ year: rng.pick(MODERN_YEARS) }),
-  prompt: (p) => `Name a constructor that entered the ${p.year} Formula One World Championship`,
-  explain: (p) => `Constructors listed for the ${p.year} F1 season (Jolpica).`,
-  resolve: (p, src) => constructorAnswers(src, `${p.year}/constructors`),
-};
+export default seasonRecipe({ id: 'tech-f1-constructor-season-modern', difficulty: 'mid', years: MODERN_YEARS });

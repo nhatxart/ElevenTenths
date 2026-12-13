@@ -1,23 +1,26 @@
 # Technical group research notes
 
-Sources: Wikipedia category membership (`src.wiki.categoryMembers`, depth 0) with explicit
-exclusion/allow-lists, and Jolpica constructor tables. Wikidata SPARQL was unusable in the
-sandbox (timeouts), so no recipe depends on it. Tyre-manufacturer, aero-device and
-transmission recipes were dropped: no clean category (Formula One tyres is empty; "Tire manufacturers"
-is split into 30+ country subcategories; transmission category is mostly fluids/brands and lacks dual-clutch etc.).
+Sources: Wikipedia category membership (`src.wiki.categoryMembers`, depth 0) with explicit exclusion
+lists or title patterns, and Jolpica constructor tables. Wikidata SPARQL timed out in the sandbox, so
+no recipe depends on it. Every recipe sets `surnameAliases: false` (engine flag: disables only the
+last-token auto alias, so "engine", "angle", "India", "Bull" can never score on a non-person answer).
+No stored answer keys: filters are deny-lists or generic title patterns applied to live category members;
+the only hand-written data are aliases, a 3-entry constructor wiki-title override map and one extra page (Matra).
 
-| id | diff | prompt example | source / filter | typical n | easy answer | gem (seen) | caveats |
+| id | diff | prompt | source / filter | n | easy answer | gem (seen) | caveats |
 |---|---|---|---|---|---|---|---|
-| tech-f1-engine-manufacturer | easy | Name a manufacturer that has supplied engines to Formula One teams | Cat. "Formula One engine manufacturers"; excludes teams/never-supplied (Acer, Aston Martin, Borgward, Cadillac, Jaguar, Lancia, BMW Sauber, PURE, Mercedes AMG HPP dup...) | 42 | Ferrari / Honda | Zakspeed | Supply claims for a few minor entries (Subaru, Playlife, TAG) are loose |
-| tech-piston-engine-layout | easy | Name a piston engine cylinder layout... | Cats "V engines", "Straight engines", "Flat engines", "Piston engine configurations"; regex keeps layout pages only; aliases generated (V8, inline-four, boxer, flat six) | 49 | V8 / flat-six | X24 engine | Wikipedia has no "Inline-N" titles; handled via aliases |
-| tech-motorsport-safety-device | easy | Name a safety device or system used in motorsport | Cat. "Safety in auto racing", allow-list of 10 devices | 10 | Halo / helmet | Tyre wall | Small set (10); category is tiny |
-| tech-vehicle-dynamics-concept | mid | Name a car handling or vehicle dynamics concept... | Cat. "Vehicle dynamics" minus parent, Steering, Center of pressure | 17 | Downforce / oversteer | Wheelbase, Road-holding | Aliases oversteer/understeer/camber map to broader pages |
-| tech-braking-term | mid | Name a brake type, braking system, brake component or braking term used on road cars | Cat. "Vehicle braking technologies" minus fluids, companies, aircraft, trucks, non-brake items | 28 | Disc brake / ABS | Vacuum servo | Air brake / engine-brake excluded, so those are not accepted |
-| tech-f1-constructor-season-modern | mid | Name a constructor that entered the 2008 Formula One World Championship | Jolpica `{year}/constructors`, years 1990-2020 sampled | 10-13 | Ferrari | Toyota (disambig fact) | Jolpica URLs sometimes hit disambiguation pages (Toyota, Surtees), giving weak gem text; years 1990-2020 spot-checked with n>=10 |
-| tech-f1-constructor-ever | mid | Name a chassis constructor that has entered the F1 World Championship (1950 to date) | Jolpica `constructors` | 214 | Ferrari | Zakspeed | Same disambiguation caveat |
-| tech-suspension-term | deep | Name a car suspension design, component or suspension-geometry term | Cat. "Automotive suspension technologies" minus companies, model-specific systems, chassis/physics pages (28 exclusions) | 62 | MacPherson strut / anti-roll bar | Weissach axle, Strut | "Strut" gem fact is generic engineering |
-| tech-f1-engine-model | deep | Name an engine family or model that has powered Formula One cars | Cat. "Formula One engines" minus parent | 74 | Cosworth DFV | Zakspeed 1500/4 | Titles are long; aliases cover the common ones only |
-| tech-f1-constructor-season-classic | deep | Name a constructor that entered the 1961 Formula One World Championship | Jolpica `{year}/constructors`, years 1950-1979 sampled | 12-24 | Ferrari | Derrington | Jolpica constructor names include engine suffixes in some years (e.g. Lotus-Climax) |
+| tech-f1-engine-manufacturer | easy | Name a manufacturer that has supplied engines to Formula One teams | Cat. "Formula One engine manufacturers" minus non-suppliers (Aston Martin, Cadillac, GM PU, BMW Sauber, Jaguar, Lancia, PURE, Acer Inc.), plus Matra page; short names (Asiatech, Bristol, Alta, Life, Hart) | 44 | Ferrari, Honda | Zakspeed | Audi has no page in this category; rebadges (Acer, Playlife, Petronas, TAG, Mugen) kept |
+| tech-piston-engine-layout | easy | Name a piston engine cylinder layout, such as a flat, V or straight arrangement | 3 cats: "Piston engine configurations", "V engines", "Engines by cylinder layout"; layout regex; generated aliases (V8, inline-4, flat six/boxer) | 47 | V8, flat-six | X24 engine | Straight-twin/three have no page in these 3 cats; Wankel has no accepted page |
+| tech-motorsport-safety-device | easy | Name a safety device, protective equipment item or track safety feature used in motorsport | Cats "Safety in auto racing" (deny-list: pace cars, 1955 Le Mans disaster, Safety in F1/NASCAR, Zero car), "Auto racing equipment", "Motorsport terminology", "Vehicle safety technologies" (safety title pattern) | 17 | Helmet, Halo | Tyre wall, Virtual safety car | Armco/guard rail, tecpro, aeroscreen (aliased to Halo), catch fence have no page in these cats |
+| tech-aero-device | easy | Name an aerodynamic device, feature or concept used on racing cars | Cats "Motorsport terminology", "Auto racing equipment", "Formula One", aero title pattern; aliases wing/splitter/blown diffuser/DRS | 12 | Wing (Spoiler page), DRS | Undertray | No racing-aero category exists; F-duct redirects to a car page so is not accepted; small set |
+| tech-vehicle-dynamics-concept | mid | Name a car handling, steering-geometry or tyre-grip concept | Cats "Vehicle dynamics", "Automotive steering technologies" (hardware deny-list), "Tires" (handling pattern) | 31 | Oversteer, Camber | Wheelbase, Road-holding | Yaw, centre of gravity, ESC and LSD have no page in these cats; prompt is narrowed accordingly |
+| tech-braking-term | mid | Name a car brake type, brake system, brake component or braking technique | Cats "Vehicle braking technologies" (deny-list: fluids, companies, trucks/air/exhaust brakes), "Brakes" (components), "Dynamic braking" (regenerative), "Driving techniques" (*braking), brake bias | 34 | Disc brake, ABS | Wheel cylinder | No carbon-ceramic page exists; caliper/rotor/master cylinder are aliases |
+| tech-tyre-type | mid | Name a type or construction of tyre (not a brand) | Cat. "Tires", titles ending tire/tyre + racing slick, companies denied; tire/tyre spelling aliases | 19 | Slick, Rain tyre | Whitewall tire | Includes non-car tyres (aircraft, bicycle); tyre manufacturers not covered (no clean category) |
+| tech-f1-constructor-season-modern | mid | Name a constructor that entered the 2008 Formula One World Championship | Jolpica `{year}/constructors`, 18 sampled years 1982-2026 | 10-17 | Ferrari | Williams | Wiki-title overrides for Toyota, Surtees, Lola (Jolpica pointed to disambiguation/wrong pages) |
+| tech-suspension-term | deep | Name a car suspension layout, component or damper | Cat. "Automotive suspension technologies" + subcat "Shock absorbers" minus companies, model-specific systems, dynamics terms | 57 | MacPherson strut, Damper | Weissach axle | Pull-rod page covers push-rod too, so pushrod aliases map to it; geometry (camber/toe) is in the vehicle-dynamics recipe |
+| tech-f1-engine-model | deep | Name an engine family or model that has powered Formula One cars | Cat. "Formula One engines"; "A / B" titles split into aliases | 74 | Cosworth DFV | Zakspeed 1500/4 | Only engines with their own page (no Mugen-Honda MF-301, Climax FWMV, Ilmor, Ferrari 056) |
+| tech-f1-constructor-season-classic | deep | Name a constructor that entered the 1961 Formula One World Championship | Jolpica `{year}/constructors`, 12 sampled years 1950-1979; prompt adds "(incl. Indy 500)" for 1950-60 | 10-24 | Ferrari | Derrington | Engine-suffixed entries (Cooper-Climax) merged by wiki page |
 
-Smoke (final): 10/10 recipes resolve, all 3 seeds each, 8-214 answers, tiers spread with one gem each
-(run with a 429-retrying fetch wrapper because the shared Wikipedia proxy was rate limited).
+Dropped: tech-f1-constructor-ever (team roll-call). No fair live source for tyre manufacturers, gearbox
+terms, or data/telemetry terms (categories empty, split by country, or dominated by brands/fluids).
+Sandbox note: Wikipedia returns many 429s; when pageviews fail the tiers come back flat for that run.
