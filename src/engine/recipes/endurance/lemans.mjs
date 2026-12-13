@@ -27,7 +27,7 @@ export default [
     series: '24 Hours of Le Mans',
     difficulty: 'mid',
     params: pick(['French', 'British', 'German', 'Italian', 'American']),
-    prompt: (p) => `Name a ${p.adj} driver who has won the 24 Hours of Le Mans overall`,
+    prompt: (p) => `Name ${/^[AEIOU]/.test(p.adj) ? 'an' : 'a'} ${p.adj} driver who has won the 24 Hours of Le Mans overall`,
     explain: (p) => `Overall Le Mans winners with ${p.adj} citizenship or country for sport on Wikidata (current or historic state).`,
     resolve: (p, src) => lemansWinners(src, { where: countryValues(p) }),
   },

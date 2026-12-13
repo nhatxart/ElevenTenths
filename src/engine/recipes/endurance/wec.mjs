@@ -19,7 +19,7 @@ export default [
     series: 'WEC',
     difficulty: 'mid',
     params: pick(['British', 'French', 'Italian', 'American', 'German', 'Swiss', 'Japanese', 'Brazilian']),
-    prompt: (p) => `Name a ${p.adj} driver who has raced in the FIA World Endurance Championship`,
+    prompt: (p) => `Name ${/^[AEIOU]/.test(p.adj) ? 'an' : 'a'} ${p.adj} driver who has raced in the FIA World Endurance Championship`,
     explain: (p) => `WEC drivers (Wikipedia category) with ${p.adj} citizenship on Wikidata.`,
     resolve: (p, src) => categoryAnswers(src, [WEC], { where: countryValues(p) }),
   },
