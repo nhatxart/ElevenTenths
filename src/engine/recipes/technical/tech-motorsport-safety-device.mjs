@@ -1,4 +1,4 @@
-import { members, toAnswers } from './_helpers.mjs';
+import { membersAll, toAnswers } from './_helpers.mjs';
 
 // Live sources (Wikipedia categories), each filtered:
 //  - "Safety in auto racing": everything except the deny-list of non-devices.
@@ -16,7 +16,7 @@ const SOURCES = [
 ];
 const RENAME = { 'Halo (safety device)': 'Halo', 'Balaclava (auto racing)': 'Balaclava', 'Driving glove': 'Racing gloves' };
 const ALIASES = {
-  'Halo (safety device)': ['Halo', 'F1 halo', 'Aeroscreen', 'Cockpit protection'],
+  'Halo (safety device)': ['Halo', 'F1 halo', 'Cockpit protection'],
   'HANS device': ['HANS', 'Head and neck support', 'Head and neck restraint'],
   'Hutchens device': ['Hutchens', 'Hutchens neck collar'],
   'Racing helmet': ['Helmet', 'Crash helmet'],
@@ -45,10 +45,10 @@ export default {
   prompt: () => 'Name a safety device, protective equipment item or track safety feature used in motorsport',
   explain: () => 'Wikipedia categories "Safety in auto racing", "Auto racing equipment", "Motorsport terminology" and "Vehicle safety technologies", filtered to safety items.',
   async resolve(p, src) {
+    // Four categories fetched in parallel through the per-host throttle (no sequential chain).
+    const lists = await membersAll(src, SOURCES.map((s) => s.cat));
     const seen = new Set();
-    for (const s of SOURCES) {
-      for (const t of await members(src, s.cat)) if (!DENY.has(t) && s.keep(t)) seen.add(t);
-    }
+    SOURCES.forEach((s, i) => { for (const t of lists[i]) if (!DENY.has(t) && s.keep(t)) seen.add(t); });
     return toAnswers([...seen], { rename: (t) => RENAME[t] ?? t, aliases: ALIASES });
   },
 };

@@ -1,9 +1,16 @@
-import { members, toAnswers } from './_helpers.mjs';
+import { membersAll, toAnswers } from './_helpers.mjs';
 
 const NUM = { twin: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', twelve: '12', fourteen: '14', sixteen: '16' };
 // Only genuine layout/configuration pages (V, W, X, U, H, VR, flat, straight, radial, rotary...).
 export const LAYOUT = /^((V|W|X|U|H|VR)(\d+)?|V-twin|(Flat|Straight)(-[a-z]+)?|Slant-\d+|Radial|Rotary|Opposed-piston|Single-cylinder) engine$/;
 export const EXCLUDE = new Set(['Hot vee turbocharged engine', 'Jenbacher J624', 'Inline engine (aeronautics)', 'Headless engine']);
+// Layout pages that sit only in "Category:Straight engines", which is not fetched (3-call budget).
+// Without them "inline 3" fuzzy-matched Straight-four. Page titles only, not an answer key.
+export const EXTRA_PAGES = ['Straight-twin engine', 'Straight-three engine'];
+const EXTRA_ALIASES = {
+  'Straight-twin engine': ['parallel twin', 'parallel-twin', 'inline two', 'straight two'],
+  'Straight-three engine': ['inline triple', 'three-cylinder', 'triple'],
+};
 
 // Aliases for a layout page title. Never returns a bare one-letter alias.
 export function aliasesFor(title) {
@@ -25,6 +32,7 @@ export function aliasesFor(title) {
   const v = /^V-?(\w+)$/.exec(base);
   if (v) { out.add(`V${v[1]}`); out.add(`V-${v[1]}`); out.add(`V ${v[1]}`); }
   if (base === 'Single-cylinder') { out.add('single cylinder'); }
+  for (const x of EXTRA_ALIASES[title] ?? []) out.add(x);
   return [...out].filter((a) => a.replace(/[^A-Za-z0-9]/g, '').length >= 2 && a.toLowerCase() !== title.toLowerCase());
 }
 
@@ -40,9 +48,8 @@ export default {
   async resolve(p, src) {
     // Three category calls only.
     const seen = new Set();
-    for (const c of ['Piston engine configurations', 'V engines', 'Engines by cylinder layout']) {
-      for (const t of await members(src, c)) seen.add(t);
-    }
+    const lists = await membersAll(src, ['Piston engine configurations', 'V engines', 'Engines by cylinder layout']);
+    for (const t of [...lists.flat(), ...EXTRA_PAGES]) seen.add(t);
     const answers = toAnswers([...seen], { exclude: EXCLUDE, keep: (t) => LAYOUT.test(t) });
     for (const a of answers) a.aliases = [...new Set([...a.aliases, ...aliasesFor(a.wiki)])];
     return answers;

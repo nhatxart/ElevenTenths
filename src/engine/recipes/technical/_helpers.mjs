@@ -6,6 +6,10 @@
 // Titles of one category (depth 0).
 export const members = (src, cat, limit = 500) => src.wiki.categoryMembers(cat, { depth: 0, limit });
 
+// Fetch several categories in parallel (the per-host throttle in sources.mjs caps concurrency);
+// returns one title array per category, in input order.
+export const membersAll = (src, cats, limit = 500) => Promise.all(cats.map((c) => members(src, c, limit)));
+
 // Fetch several categories sequentially and merge the distinct titles.
 export async function titlesFrom(src, cats, { limit = 500 } = {}) {
   const seen = new Set();

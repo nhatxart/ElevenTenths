@@ -1,4 +1,4 @@
-import { members, toAnswers } from './_helpers.mjs';
+import { membersAll, toAnswers } from './_helpers.mjs';
 
 // Wikipedia has no clean racing-aero category, so three motorsport categories are merged and
 // filtered to aerodynamic pages by title pattern; the deny-list removes aero-adjacent noise.
@@ -8,10 +8,10 @@ const SOURCES = ['Motorsport terminology', 'Auto racing equipment', 'Formula One
 const RENAME = { 'Spoiler (car)': 'Spoiler', 'Diffuser (automotive)': 'Diffuser', 'Bargeboard (aerodynamics)': 'Bargeboard', 'Drafting (aerodynamics)': 'Drafting', 'Ground effect (cars)': 'Ground effect' };
 const ALIASES = {
   'Spoiler (car)': ['Wing', 'Rear wing', 'Front wing', 'Aerofoil', 'Car wing', 'Aero wing'],
-  'Diffuser (automotive)': ['Rear diffuser', 'Splitter', 'Front splitter', 'Blown diffuser', 'Double diffuser'],
+  'Diffuser (automotive)': ['Rear diffuser', 'Blown diffuser', 'Double diffuser'],
   'Drag reduction system': ['DRS', 'Drag reduction'],
   'Gurney flap': ['Gurney', 'Gurney lip'],
-  'Ground effect (cars)': ['Venturi tunnels', 'Ground-effect'],
+  'Ground effect (cars)': ['Venturi tunnels', 'Venturi tunnel', 'Venturi', 'Ground-effect', 'Skirts', 'Sliding skirts', 'Side skirts'],
   'Bargeboard (aerodynamics)': ['Barge board', 'Bargeboards'],
   'Undertray': ['Floor', 'Underfloor', 'Flat bottom', 'Under tray'],
   'Downforce': ['Aero downforce', 'Aerodynamic downforce'],
@@ -31,8 +31,8 @@ export default {
   prompt: () => 'Name an aerodynamic device, feature or concept used on racing cars',
   explain: () => 'Aero pages from Wikipedia categories "Motorsport terminology", "Auto racing equipment" and "Formula One", filtered by title.',
   async resolve(p, src) {
-    const seen = new Set();
-    for (const c of SOURCES) for (const t of await members(src, c)) if (!DENY.has(t) && AERO_RE.test(t)) seen.add(t);
+    const lists = await membersAll(src, SOURCES);
+    const seen = new Set(lists.flat().filter((t) => !DENY.has(t) && AERO_RE.test(t)));
     return toAnswers([...seen], { rename: (t) => RENAME[t] ?? t, aliases: ALIASES });
   },
 };

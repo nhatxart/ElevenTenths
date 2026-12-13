@@ -1,4 +1,4 @@
-import { members, toAnswers } from './_helpers.mjs';
+import { membersAll, toAnswers } from './_helpers.mjs';
 
 // Category:Automotive suspension technologies (91 pages) includes companies, specific
 // vehicle option codes and unrelated chassis pages; these are excluded explicitly.
@@ -60,9 +60,9 @@ export default {
   prompt: () => 'Name a car suspension layout, component or damper',
   explain: () => 'Wikipedia categories "Automotive suspension technologies" and its "Shock absorbers" subcategory, minus companies, model-specific systems and non-suspension pages.',
   async resolve(p, src) {
-    const titles = new Set(await members(src, 'Automotive suspension technologies'));
+    const [susp, shocks] = await membersAll(src, ['Automotive suspension technologies', 'Shock absorbers']);
     // Dampers: the 'Shock absorbers' subcategory (deny-list of non-dampers).
-    for (const t of await members(src, 'Shock absorbers')) if (!SHOCK_EXCLUDE.has(t)) titles.add(t);
+    const titles = new Set([...susp, ...shocks.filter((t) => !SHOCK_EXCLUDE.has(t))]);
     return toAnswers([...titles], { exclude: EXCLUDE, rename: (t) => RENAME[t] ?? t, aliases: ALIASES });
   },
 };

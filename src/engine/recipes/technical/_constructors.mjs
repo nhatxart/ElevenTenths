@@ -25,7 +25,8 @@ const stripTeam = (n) => n.replace(/\s+F1(\s+Team)?$/i, '').trim();
 export function nameAliases(name) {
   const out = new Set();
   const short = stripTeam(name);
-  if (short !== name && short.length >= 2) out.add(short);
+  // At least 3 characters: "RB F1 Team" must not yield the 2-letter alias "RB" ("Racing Bulls"/"VCARB" come from EXTRA_ALIASES).
+  if (short !== name && short.replace(/[^A-Za-z0-9]/g, '').length >= 3) out.add(short);
   const dash = /^(.{4,}?)-.+$/.exec(name);
   if (dash) out.add(dash[1].trim());
   return [...out];

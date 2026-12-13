@@ -1,32 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aliasesFor, LAYOUT, EXCLUDE as LAYOUT_EXCLUDE } from '../src/engine/recipes/technical/tech-piston-engine-layout.mjs';
+import { readFileSync } from 'node:fs';
+import { aliasesFor } from '../src/engine/recipes/technical/tech-piston-engine-layout.mjs';
 import { rename, derivedAliases } from '../src/engine/recipes/technical/tech-f1-engine-model.mjs';
-import { DENY, EQUIP_RE } from '../src/engine/recipes/technical/tech-motorsport-safety-device.mjs';
-import { EXCLUDE as BRAKE_EXCLUDE } from '../src/engine/recipes/technical/tech-braking-term.mjs';
-import { EXCLUDE as MANUF_EXCLUDE } from '../src/engine/recipes/technical/tech-f1-engine-manufacturer.mjs';
-import { AERO_RE } from '../src/engine/recipes/technical/tech-aero-device.mjs';
-import { TYPE_RE, EXCLUDE as TYRE_EXCLUDE } from '../src/engine/recipes/technical/tech-tyre-type.mjs';
 import { decodeEntities, buildAnswers, nameAliases } from '../src/engine/recipes/technical/_constructors.mjs';
+import { CLASSIC_YEARS } from '../src/engine/recipes/technical/tech-f1-constructor-season-classic.mjs';
+import { MODERN_YEARS } from '../src/engine/recipes/technical/tech-f1-constructor-season.mjs';
 import { spellVariant } from '../src/engine/recipes/technical/_helpers.mjs';
 import RECIPES from '../src/engine/recipes/technical/index.mjs';
+import { resolveCandidate } from '../src/engine/challenge.mjs';
+import { judge } from '../src/engine/match.mjs';
+import { makeSources } from '../src/engine/sources.mjs';
+
+// Live snapshots (2026-12-13) of the Wikipedia categories and Jolpica tables the recipes read.
+// Test fixtures only: the recipes themselves still resolve live.
+const CATS = JSON.parse(readFileSync(new URL('./fixtures/technical-categories.json', import.meta.url)));
+const JOLPICA = JSON.parse(readFileSync(new URL('./fixtures/jolpica-constructors.json', import.meta.url)));
+const { titleFromUrl } = makeSources({ fetch: async () => { throw new Error('offline'); }, env: 'node' }).wiki;
+
+function fixtureSrc({ onCategory } = {}) {
+  return {
+    async jolpica(path) {
+      const year = /^(\d{4})\/constructors$/.exec(path)?.[1];
+      if (!year || !JOLPICA[year]) throw new Error(`no fixture for ${path}`);
+      return { ConstructorTable: { Constructors: JOLPICA[year] } };
+    },
+    wiki: {
+      titleFromUrl,
+      async categoryMembers(cat) { onCategory?.(cat); return CATS[cat] ?? []; },
+      async pageviews(titles) { return new Map([...titles].map((t) => [t, t.length])); },
+      async summaries(titles) { return new Map([...titles].map((t) => [t, `${t} is a thing.`])); },
+    },
+  };
+}
+
+const byId = (id) => RECIPES.find((r) => r.id === id);
+async function round(id, params = {}) {
+  const { answers } = await resolveCandidate({ recipe: byId(id), params }, fixtureSrc());
+  return { answers };
+}
+const creditedWiki = (r, input) => { const j = judge(r, input); return j.ok ? j.answer.wiki : null; };
 
 test('every technical recipe opts out of surname aliases', () => {
   for (const r of RECIPES) assert.equal(r.surnameAliases, false, r.id);
 });
 
-test('piston layout: aliases, no one-letter aliases, layout filter', () => {
-  const a = aliasesFor('Flat-six engine');
-  for (const x of ['Flat-six', 'flat 6', 'boxer six']) assert.ok(a.includes(x), x);
-  assert.ok(aliasesFor('Straight-four engine').includes('inline 4'));
-  assert.ok(aliasesFor('V8 engine').includes('V8'));
-  for (const t of ['H engine', 'U engine', 'W engine', 'X engine', 'Single-cylinder engine', 'Flat-six engine', 'VR6 engine']) {
-    assert.ok(aliasesFor(t).every((x) => x.replace(/[^A-Za-z0-9]/g, '').length >= 2), t);
-  }
-  assert.ok(!aliasesFor('Rotary engine').some((x) => /wankel/i.test(x)));
-  assert.ok(LAYOUT.test('Single-cylinder engine') && LAYOUT.test('V12 engine') && LAYOUT.test('Flat-eight engine'));
-  assert.ok(!LAYOUT.test('Engine block') && !LAYOUT.test('Hemi-head') && !LAYOUT.test('Wankel engine'));
-  assert.ok(LAYOUT_EXCLUDE.has('Jenbacher J624'));
+test('engine model: V8 / Cosworth inputs go to the right page, no ambiguous aliases', async () => {
+  const r = await round('tech-f1-engine-model');
+  assert.equal(creditedWiki(r, 'Mercedes V8'), 'Mercedes-Benz FO engine');
+  assert.equal(creditedWiki(r, 'Mercedes V6'), 'Mercedes V6 hybrid Formula One power unit');
+  for (const x of ['Cosworth V8', 'Cosworth', 'Ford Cosworth', 'Ford-Cosworth DFV']) assert.equal(creditedWiki(r, x), 'Cosworth DFV', x);
+  assert.equal(creditedWiki(r, 'Cosworth CR'), 'Cosworth CR');
+  assert.equal(creditedWiki(r, 'Honda V6'), 'Honda V6 hybrid Formula One power unit');
+  assert.equal(creditedWiki(r, 'Renault turbo'), 'Renault EF-Type engine');
+  assert.equal(creditedWiki(r, 'Judd V8'), null); // CV and EV are both Judd V8s
+  assert.equal(creditedWiki(r, 'Honda RA'), null);
+  assert.equal(creditedWiki(r, 'Judd EV'), 'Judd EV');
 });
 
 test('engine model rename keeps V12 and V10 distinct and splits slash titles', () => {
@@ -39,15 +68,62 @@ test('engine model rename keeps V12 and V10 distinct and splits slash titles', (
   assert.ok(derivedAliases('BMW E41 / P80 engine').includes('BMW P80'));
 });
 
-test('exclusion filters', () => {
-  for (const t of ['Zero car', 'Safety in Formula One', '1955 Le Mans disaster']) assert.ok(DENY.has(t));
-  assert.ok(EQUIP_RE.test('Roll cage') && EQUIP_RE.test('Five-point harness') && EQUIP_RE.test('Run-off area'));
-  assert.ok(!EQUIP_RE.test('Pit stop') && !EQUIP_RE.test('Rookie stripes'));
-  for (const t of ['Air brake (road vehicle)', 'Exhaust brake', 'DOT 4', 'Brake (roller coaster)']) assert.ok(BRAKE_EXCLUDE.has(t));
-  assert.ok(MANUF_EXCLUDE.has('GM Performance Power Units') && !MANUF_EXCLUDE.has('Borgward') && !MANUF_EXCLUDE.has('Acer (engine)'));
-  assert.ok(AERO_RE.test('Drag reduction system') && AERO_RE.test('Gurney flap') && !AERO_RE.test('Pit stop'));
-  assert.ok(TYPE_RE.test('Rain tyre') && TYPE_RE.test('Racing slick') && !TYPE_RE.test('Tire manufacturing'));
-  assert.ok(TYRE_EXCLUDE.has('Falken Tire'));
+test('piston layout: straight-twin/three restored, inline 3 not credited to straight-four, bare "engine" rejected', async () => {
+  const r = await round('tech-piston-engine-layout');
+  for (const x of ['inline 3', 'straight-three', 'Straight three', 'I3', 'inline triple']) assert.equal(creditedWiki(r, x), 'Straight-three engine', x);
+  for (const x of ['inline twin', 'parallel twin', 'straight-twin', 'parallel-twin']) assert.equal(creditedWiki(r, x), 'Straight-twin engine', x);
+  assert.equal(creditedWiki(r, 'inline 4'), 'Straight-four engine');
+  assert.equal(creditedWiki(r, 'V8'), 'V8 engine');
+  assert.equal(creditedWiki(r, 'boxer six'), 'Flat-six engine');
+  for (const x of ['engine', 'Engine', ' engines ']) assert.equal(judge(r, x).ok, false, x);
+  assert.equal(creditedWiki(r, 'H engine'), 'H engine');
+  assert.ok(!r.answers.some((a) => /wankel/i.test(a.answer) || a.aliases.some((x) => /wankel/i.test(x))));
+  for (const a of r.answers) assert.ok(a.aliases.every((x) => x.replace(/[^A-Za-z0-9]/g, '').length >= 2), a.answer);
+  assert.ok(r.answers.every((a) => !['Engine block', 'Hemi-head', 'Jenbacher J624', 'Headless engine'].includes(a.wiki)));
+});
+
+test('piston layout aliases', () => {
+  const a = aliasesFor('Flat-six engine');
+  for (const x of ['Flat-six', 'flat 6', 'boxer six']) assert.ok(a.includes(x), x);
+});
+
+test('resolve fetches its categories in parallel (braking 5, safety 4, piston 3)', async () => {
+  for (const [id, n] of [['tech-braking-term', 5], ['tech-motorsport-safety-device', 4], ['tech-piston-engine-layout', 3]]) {
+    let started = 0;
+    const gate = Promise.withResolvers();
+    const src = fixtureSrc();
+    src.wiki.categoryMembers = async (cat) => { started += 1; await gate.promise; return CATS[cat] ?? []; };
+    const p = byId(id).resolve({}, src);
+    await new Promise((res) => setImmediate(res));
+    assert.equal(started, n, id); // all calls issued before any returned
+    gate.resolve();
+    await p;
+  }
+});
+
+test('vehicle dynamics: Grip and body roll accepted', async () => {
+  const r = await round('tech-vehicle-dynamics-concept');
+  assert.equal(creditedWiki(r, 'Grip'), 'Road-holding');
+  assert.equal(creditedWiki(r, 'body roll'), 'Body roll');
+  assert.equal(creditedWiki(r, 'oversteer'), 'Understeer and oversteer');
+});
+
+test('aero and safety: no aliases to the wrong page, ground-effect aliases', async () => {
+  const aero = await round('tech-aero-device');
+  assert.notEqual(creditedWiki(aero, 'Splitter'), 'Diffuser (automotive)');
+  for (const x of ['Venturi', 'Skirts', 'sliding skirts']) assert.equal(creditedWiki(aero, x), 'Ground effect (cars)', x);
+  const safety = await round('tech-motorsport-safety-device');
+  assert.notEqual(creditedWiki(safety, 'Aeroscreen'), 'Halo (safety device)');
+  assert.equal(creditedWiki(safety, 'Halo'), 'Halo (safety device)');
+});
+
+test('constructor seasons: every listed year has at least 10 answers (fixture snapshot)', async () => {
+  for (const [id, years] of [['tech-f1-constructor-season-classic', CLASSIC_YEARS], ['tech-f1-constructor-season-modern', MODERN_YEARS]]) {
+    for (const year of years) {
+      const answers = await byId(id).resolve({ year }, fixtureSrc());
+      assert.ok(answers.length >= 10, `${id} ${year}: ${answers.length} answers`);
+    }
+  }
 });
 
 test('constructor helpers: entities, aliases and merging by wiki page', () => {
@@ -56,6 +132,7 @@ test('constructor helpers: entities, aliases and merging by wiki page', () => {
   assert.ok(nameAliases('Lotus F1').includes('Lotus'));
   assert.ok(nameAliases('Cooper-Climax').includes('Cooper'));
   assert.ok(!nameAliases('Tec-Mec').includes('Tec'));
+  assert.deepEqual(nameAliases('RB F1 Team'), []); // no 2-letter "RB"
   const out = buildAnswers([
     { id: 'cooper-climax', name: 'Cooper-Climax', wiki: 'Cooper Car Company' },
     { id: 'cooper-ford', name: 'Cooper-Ford', wiki: 'Cooper Car Company' },

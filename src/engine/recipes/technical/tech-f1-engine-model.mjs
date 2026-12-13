@@ -29,27 +29,32 @@ export function derivedAliases(title) {
 }
 
 const ALIASES = {
-  'Cosworth DFV': ['DFV', 'Ford Cosworth DFV', 'Ford-Cosworth DFV', 'Cosworth Ford DFV'],
+  // Bare "Cosworth"/"Cosworth V8"/"Ford Cosworth" go to the DFV, by far the best-known Cosworth F1
+  // engine; without these exact aliases the fuzzy matcher credited an arbitrary page (CR, JD / VJ, HB).
+  'Cosworth DFV': ['DFV', 'Ford Cosworth DFV', 'Ford-Cosworth DFV', 'Cosworth Ford DFV', 'Cosworth', 'Cosworth V8', 'Ford Cosworth', 'Ford-Cosworth', 'Ford Cosworth V8', 'Ford-Cosworth V8'],
   'Cosworth DFR': ['DFR'], 'Cosworth DFY': ['DFY'], 'Cosworth DFZ': ['DFZ'],
   'Ford-Cosworth HB engine': ['Ford HB', 'Cosworth HB', 'Ford-Cosworth HB', 'Ford Cosworth HB'],
   'Ford-Cosworth EC / ED engine': ['Ford-Cosworth EC', 'Ford-Cosworth ED', 'Ford Cosworth EC', 'Ford Cosworth ED'],
   'TAG P01': ['TAG-Porsche', 'TAG Porsche', 'TAG Porsche P01', 'TAG-Porsche P01'],
-  'Renault RS engine': ['Renault RS', 'Renault turbo', 'Renault EF-RS'],
+  'Renault RS engine': ['Renault RS', 'Renault EF-RS', 'Renault V10', 'Renault V8'],
+  'Renault EF-Type engine': ['Renault EF', 'Renault turbo', 'Renault turbo V6'],
   'Repco-Brabham V8': ['Repco V8', 'Repco Brabham', 'Repco 620'],
   'Ferrari Lampredi engine': ['Lampredi'], 'Ferrari Colombo engine': ['Colombo V12'],
   'BRM P75': ['BRM H16', 'H16', 'BRM H-16'],
   'British Racing Motors V16': ['BRM V16'],
   'BRM V12 engine': ['BRM V12'], 'BRM V8 engine': ['BRM V8'],
-  'Mercedes-Benz FO engine': ['Mercedes FO 108', 'Mercedes FO 110', 'Mercedes-Benz FO 110', 'Mercedes FO', 'Mercedes FO 108V'],
-  'Mercedes V6 hybrid Formula One power unit': ['Mercedes PU', 'Mercedes V6 hybrid', 'Mercedes power unit'],
+  'Mercedes-Benz FO engine': ['Mercedes FO 108', 'Mercedes FO 110', 'Mercedes-Benz FO 110', 'Mercedes FO', 'Mercedes FO 108V', 'Mercedes V8', 'Mercedes-Benz V8', 'Mercedes V10', 'Mercedes-Benz V10', 'Ilmor-Mercedes'],
+  'Mercedes V6 hybrid Formula One power unit': ['Mercedes PU', 'Mercedes V6 hybrid', 'Mercedes power unit', 'Mercedes V6'],
   'Ferrari V6 hybrid Formula One power unit': ['Ferrari V6 hybrid', 'Ferrari power unit'],
-  'Honda V6 hybrid Formula One power unit': ['Honda V6 hybrid', 'Honda power unit', 'Honda RA'],
+  // 'Honda V6' would otherwise fuzzy-match 'Honda V8'; the hybrid is the Honda V6 players mean.
+  'Honda V6 hybrid Formula One power unit': ['Honda V6 hybrid', 'Honda power unit', 'Honda V6'],
   'Renault V6 hybrid Formula One power unit': ['Renault V6 hybrid', 'Renault power unit'],
   'Red Bull Ford V6 hybrid Formula One power unit': ['Red Bull Ford V6', 'Red Bull Ford power unit'],
   'Audi V6 hybrid Formula One power unit': ['Audi power unit', 'Audi V6'],
+  'Ferrari turbocharged V6 F1 engine': ['Ferrari turbo V6'],
   'Ferrari flat-12 engine': ['Ferrari flat-12', 'Ferrari boxer 12', 'Ferrari 312B engine'],
   'Honda RA16 engine': ['Honda RA 16'],
-  'Judd CV': ['Judd V8'], 'Judd EV': ['Judd V8 EV'],
+  // No 'Judd V8' alias: the CV and EV are both Judd V8s, so it names neither page.
   'Zakspeed 1500/4': ['Zakspeed 1500'],
 };
 

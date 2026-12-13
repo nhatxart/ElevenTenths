@@ -1,4 +1,4 @@
-import { members, toAnswers } from './_helpers.mjs';
+import { membersAll, toAnswers } from './_helpers.mjs';
 
 // Sources: "Vehicle braking technologies" (noisy: fluids, companies, aircraft, trucks, non-brakes),
 // "Brakes" (components), "Dynamic braking" (regenerative only), "Driving techniques" (*braking)
@@ -57,13 +57,17 @@ export default {
   prompt: () => 'Name a car brake type, brake system, brake component or braking technique',
   explain: () => 'Wikipedia categories on vehicle braking, filtered (no fluids, companies, heavy-vehicle or non-brake pages).',
   async resolve(p, src) {
+    // Five categories fetched in parallel through the per-host throttle (no sequential chain).
+    const sources = [
+      ['Vehicle braking technologies', () => true],
+      ['Brakes', (t) => BRAKES_KEEP.test(t)],
+      ['Dynamic braking', (t) => DYNAMIC_KEEP.test(t)],
+      ['Driving techniques', (t) => DRIVING_KEEP.test(t)],
+      ['Motorsport terminology', (t) => MOTORSPORT_KEEP.test(t)],
+    ];
+    const lists = await membersAll(src, sources.map(([cat]) => cat));
     const seen = new Set();
-    const add = async (cat, keep) => { for (const t of await members(src, cat)) if (!EXCLUDE.has(t) && keep(t)) seen.add(t); };
-    await add('Vehicle braking technologies', () => true);
-    await add('Brakes', (t) => BRAKES_KEEP.test(t));
-    await add('Dynamic braking', (t) => DYNAMIC_KEEP.test(t));
-    await add('Driving techniques', (t) => DRIVING_KEEP.test(t));
-    await add('Motorsport terminology', (t) => MOTORSPORT_KEEP.test(t));
+    sources.forEach(([, keep], i) => { for (const t of lists[i]) if (!EXCLUDE.has(t) && keep(t)) seen.add(t); });
     return toAnswers([...seen], { rename: (t) => RENAME[t] ?? t, aliases: ALIASES });
   },
 };

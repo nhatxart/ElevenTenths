@@ -20,7 +20,7 @@ const GENERIC = new Set([
   'motorsports', 'racing', 'race', 'races', 'rally', 'rallye', 'series', 'championship', 'cup', 'trophy',
   'team', 'games', 'game', 'edition', 'hours', 'street', 'track', 'motor', 'club', 'world', 'f1', 'gp',
   'course', 'formula', 'league', 'national', 'de', 'of', 'the', 'and',
-  'package', 'engineering', 'climb', 'simulator', 'point',
+  'package', 'engineering', 'climb', 'simulator', 'point', 'engine', 'engines',
 ]);
 
 const SUFFIXES = [
@@ -123,6 +123,9 @@ export function judge(round, input) {
     if (keys.includes(n) && (!best || pop(a) > pop(best))) best = a;
   }
   if (best) return hit(best, false);
+  // A bare stop word ("engine", "circuit", "racing") is never fuzzy-credited: it is one edit
+  // away from short answers such as "H engine" or "V engine". Exact matches above still count.
+  if (trimmed.split(/\s+/).every((w) => GENERIC.has(normalize(w)))) return miss(raw);
 
   let bestDist = Infinity;
   for (const { a, keys } of candidates) {

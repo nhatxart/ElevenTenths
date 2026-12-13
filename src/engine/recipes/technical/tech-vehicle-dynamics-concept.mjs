@@ -1,4 +1,4 @@
-import { members, toAnswers } from './_helpers.mjs';
+import { membersAll, toAnswers } from './_helpers.mjs';
 
 // Sources: "Vehicle dynamics", "Automotive steering technologies" (steering hardware excluded) and
 // handling-related pages from "Tires" (pattern filter). Coverage limit: yaw, centre of gravity,
@@ -13,19 +13,19 @@ export const EXCLUDE = new Set([
   'Steering box', 'Steering column', 'Steering knuckle', 'Steering linkage', 'Tank steering systems', 'Tolerance ring',
   'Bundorf analysis', 'Automotive aerodynamics', 'Electronic suspension', 'Downforce', 'Ground effect (cars)',
 ]);
+// Known handling pages outside these categories (Body roll sits in the suspension category).
+export const EXTRA_PAGES = ['Body roll'];
 export const TIRE_RE = /^(Slip \(vehicle dynamics\)|Self aligning torque|Pneumatic trail|Tire load sensitivity|Contact patch|Circle of forces|Cornering force|Camber thrust)$/;
 const RENAME = { 'Camber angle': 'Camber', 'Caster angle': 'Caster', 'Toe (automotive)': 'Toe', 'Circle of forces': 'Friction circle' };
 const ALIASES = {
   'Understeer and oversteer': ['Oversteer', 'Understeer', 'Understeer/oversteer'],
-  'Ground effect (cars)': ['Ground effect'],
   'Weight transfer': ['Load transfer', 'Weight shift'],
   'Traction control system': ['Traction control'],
   'Tire model': ['Pacejka', 'Magic formula'],
   'Wheel alignment': ['Alignment', 'Tracking'],
-  'Automotive aerodynamics': ['Aerodynamics', 'Car aerodynamics'],
   'Automobile handling': ['Handling'],
-  'Electronic suspension': ['Active suspension'],
-  'Road-holding': ['Roadholding', 'Road holding'],
+  'Road-holding': ['Roadholding', 'Road holding', 'Grip', 'Mechanical grip', 'Tyre grip', 'Tire grip'],
+  'Body roll': ['Chassis roll', 'Roll angle'],
   'Rolling resistance': ['Rolling friction'],
   'Scrub radius': ['Steering offset'],
   'Camber angle': ['Negative camber'],
@@ -40,7 +40,6 @@ const ALIASES = {
   'Ackermann steering geometry': ['Ackermann', 'Ackermann steering', 'Ackerman'],
   'Steering ratio': ['Steering gear ratio'],
   'Self aligning torque': ['Aligning torque', 'Self-aligning torque'],
-  'Downforce': ['Aerodynamic downforce'],
 };
 
 export default {
@@ -53,10 +52,8 @@ export default {
   prompt: () => 'Name a car handling, steering-geometry or tyre-grip concept',
   explain: () => 'Wikipedia categories "Vehicle dynamics", "Automotive steering technologies" (hardware excluded) and handling pages from "Tires".',
   async resolve(p, src) {
-    const seen = new Set();
-    for (const t of await members(src, 'Vehicle dynamics')) seen.add(t);
-    for (const t of await members(src, 'Automotive steering technologies')) seen.add(t);
-    for (const t of await members(src, 'Tires')) if (TIRE_RE.test(t)) seen.add(t);
+    const [dyn, steer, tires] = await membersAll(src, ['Vehicle dynamics', 'Automotive steering technologies', 'Tires']);
+    const seen = new Set([...dyn, ...steer, ...tires.filter((t) => TIRE_RE.test(t)), ...EXTRA_PAGES]);
     return toAnswers([...seen], {
       exclude: EXCLUDE,
       rename: (t) => RENAME[t] ?? t,

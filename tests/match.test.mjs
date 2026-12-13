@@ -170,3 +170,10 @@ test('autoAliases: surname:false disables only the last-token alias', () => {
   const w = autoAliases('Flat-six engine', 'Flat-six engine (motor)', { surname: false });
   assert.ok(!w.includes('engine'));
 });
+
+test('a bare stop word is never fuzzy-credited, but still matches exactly', () => {
+  const r = { answers: [{ answer: 'H engine', tier: 'green', points: 30 }, { answer: 'V engine', tier: 'green', points: 30 }] };
+  for (const x of ['engine', ' Engines ', 'racing engine']) assert.equal(judge(r, x).ok, false, x);
+  assert.equal(judge(r, 'H engne').answer.answer, 'H engine'); // ordinary typos still fuzzy-match
+  assert.equal(judge({ answers: [{ answer: 'Speedway', tier: 'green', points: 30 }] }, 'speedway').ok, true);
+});
