@@ -53,7 +53,7 @@ test('pageviews batches 50 titles per request', async () => {
   assert.equal(m.get('Person 7'), 3);
 });
 
-test('pageviews maps redirects/normalization back, underscores, missing => 0', async () => {
+test('pageviews maps redirects/normalization back, underscores; missing or no-data pages are absent', async () => {
   const f = stub(url => {
     assert.ok(!new URL(url).searchParams.get('titles').includes('_'));
     return resp({ query: {
@@ -62,14 +62,47 @@ test('pageviews maps redirects/normalization back, underscores, missing => 0', a
       pages: [
         { title: 'Alan Jones (racing driver)', pageviews: { a: 10, b: 5, c: null } },
         { title: 'Nobody', missing: true },
+        { title: 'Quiet Page', pageviews: { a: null, b: 0 } },
+        { title: 'Thierry Boutsen' },
       ],
     } });
   });
   const s = makeSources({ fetch: f, env: 'node' });
-  const m = await s.wiki.pageviews(['alan jones', 'Nobody', 'Thierry_Boutsen']);
+  const m = await s.wiki.pageviews(['alan jones', 'Nobody', 'Thierry_Boutsen', 'Quiet Page']);
   assert.equal(m.get('alan jones'), 15);
-  assert.equal(m.get('Nobody'), 0);
-  assert.equal(m.get('Thierry_Boutsen'), 0);
+  assert.equal(m.has('Nobody'), false);
+  assert.equal(m.has('Thierry_Boutsen'), false); // no data, not a silent 0
+  assert.equal(m.get('Quiet Page'), 0); // API reported the page, with zero views
+});
+
+test('pageviews follows continue within a batch until complete (3 calls)', async () => {
+  const titles = ['Ann', 'Bob', 'Cid', 'Dee', 'Eve'];
+  const done = { 1: ['Ann', 'Bob'], 2: ['Cid', 'Dee'], 3: ['Eve'] };
+  const cont = { 1: { pvipcontinue: 'Cid|x', continue: '||' }, 2: { pvipcontinue: 'Eve|y', continue: '||' } };
+  const f = stub((url, _o, n) => {
+    const u = new URL(url);
+    assert.deepEqual(u.searchParams.get('titles').split('|'), titles);
+    if (n === 1) assert.equal(u.searchParams.get('pvipcontinue'), null);
+    else {
+      assert.equal(u.searchParams.get('pvipcontinue'), cont[n - 1].pvipcontinue);
+      assert.equal(u.searchParams.get('continue'), '||');
+    }
+    const pages = titles.map(t => (done[n].includes(t) ? { title: t, pageviews: { a: t.length * n, b: null } } : { title: t }));
+    return resp({ ...(cont[n] ? { continue: cont[n] } : {}), query: { pages } });
+  });
+  const s = makeSources({ fetch: f, env: 'node' });
+  const m = await s.wiki.pageviews(titles);
+  assert.equal(f.calls.length, 3);
+  assert.deepEqual(Object.fromEntries(m), { Ann: 3, Bob: 3, Cid: 6, Dee: 6, Eve: 9 });
+});
+
+test('pageviews stops on a repeated continue token and leaves the rest absent', async () => {
+  const f = stub(() => resp({ continue: { pvipcontinue: 'same', continue: '||' }, query: { pages: [{ title: 'A', pageviews: { a: 4 } }, { title: 'B' }] } }));
+  const s = makeSources({ fetch: f, env: 'node' });
+  const m = await s.wiki.pageviews(['A', 'B']);
+  assert.equal(f.calls.length, 2);
+  assert.equal(m.get('A'), 4);
+  assert.equal(m.has('B'), false);
 });
 
 test('summaries map to first sentence, follow redirects, batches of 20', async () => {

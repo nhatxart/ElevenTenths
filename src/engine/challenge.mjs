@@ -5,7 +5,7 @@ import { TIERS } from './tiers.mjs';
 import { TRACKS } from './tracks.mjs';
 import { decodeChallenge, encodeChallenge } from './codes.mjs';
 import { normalize, autoAliases } from './match.mjs';
-import { assignTiers } from './rarity.mjs';
+import { assignTiers, MIN_RANKED_SHARE } from './rarity.mjs';
 import { RECIPES } from './recipes/index.mjs';
 
 export const MIN_ANSWERS = 8;
@@ -188,18 +188,26 @@ function addAutoAliases(answers, surname = true) {
   });
 }
 
+// Popularity for tiering. Recipe-supplied popularity is kept. The rest come from 30-day
+// pageviews; if pageviews fail or leave fewer than MIN_RANKED_SHARE of all answers with a
+// positive popularity, sitelinks are used instead for every such answer (one scale, never
+// mixed) when they cover more answers. assignTiers throws if coverage is still too low.
 async function addPopularity(answers, src) {
-  const need = answers.filter((a) => !isNum(a.popularity) && a.wiki);
-  if (need.length) {
-    try {
-      const views = await src.wiki.pageviews([...new Set(need.map((a) => a.wiki))]);
-      for (const a of need) {
-        const v = views.get(a.wiki);
-        if (isNum(v)) a.popularity = v;
-      }
-    } catch {
-      for (const a of need) if (isNum(a.sitelinks)) a.popularity = a.sitelinks;
-    }
+  const need = answers.filter((a) => !isNum(a.popularity));
+  const withWiki = need.filter((a) => a.wiki);
+  let views = new Map();
+  if (withWiki.length) {
+    try { views = await src.wiki.pageviews([...new Set(withWiki.map((a) => a.wiki))]); } catch { views = new Map(); }
+  }
+  const fromViews = (a) => (a.wiki ? views.get(a.wiki) : undefined);
+  const fromLinks = (a) => a.sitelinks;
+  const given = answers.filter((a) => isNum(a.popularity) && a.popularity > 0).length;
+  const covered = (get) => given + need.filter((a) => { const v = get(a); return isNum(v) && v > 0; }).length;
+  let pick = fromViews;
+  if (covered(fromViews) < MIN_RANKED_SHARE * answers.length && covered(fromLinks) > covered(fromViews)) pick = fromLinks;
+  for (const a of need) {
+    const v = pick(a);
+    if (isNum(v)) a.popularity = v;
   }
   for (const a of answers) if (!isNum(a.popularity)) delete a.popularity;
 }

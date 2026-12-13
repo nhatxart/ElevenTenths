@@ -208,6 +208,8 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
   };
 
   const WIKI = 'https://en.wikipedia.org/w/api.php';
+  const PV_BATCH = 50;
+  const PV_MAX_CALLS = 12; // per batch, continuation safety cap
 
   async function categoryMembers(cat, { depth = 0, limit = 500 } = {}) {
     const out = new Set();
@@ -247,16 +249,40 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     };
   }
 
+  // 30-day pageviews per title. The API answers only part of a batch per request and
+  // returns `continue: { pvipcontinue, continue }` for the rest, so each batch is
+  // re-requested with those params until complete. A title whose page is missing, or
+  // still has no `pageviews` after continuation, is left out of the map (no silent 0).
+  // A page the API reports with only null/zero days maps to 0.
   async function pageviews(titles) {
     const out = new Map();
-    for (const batch of chunk([...titles], 50)) {
-      const u = `${WIKI}?action=query&prop=pageviews&pvipdays=30&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
-      const find = resolver((await json(u))?.query);
+    for (const batch of chunk([...titles], PV_BATCH)) {
+      const base = `${WIKI}?action=query&prop=pageviews&pvipdays=30&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
+      const views = new Map(); // resolved page title -> summed views
+      let query = null;
+      let cont = null;
+      const seen = new Set();
+      for (let i = 0; i < PV_MAX_CALLS; i++) {
+        const qs = cont ? '&' + new URLSearchParams(cont).toString() : '';
+        const data = await json(base + qs);
+        query ??= data?.query;
+        for (const p of data?.query?.pages ?? []) {
+          if (!p?.pageviews || typeof p.pageviews !== 'object') continue;
+          let n = 0;
+          for (const v of Object.values(p.pageviews)) if (typeof v === 'number' && Number.isFinite(v)) n += v;
+          views.set(p.title, Math.max(views.get(p.title) ?? 0, n));
+        }
+        const next = data?.continue;
+        if (!next || typeof next !== 'object') break;
+        const key = JSON.stringify(next);
+        if (seen.has(key)) break; // no progress: stop rather than loop
+        seen.add(key);
+        cont = next;
+      }
+      const find = resolver(query);
       for (const t of batch) {
         const p = find(t);
-        let n = 0;
-        if (p?.pageviews) for (const v of Object.values(p.pageviews)) if (v != null) n += v;
-        out.set(t, n);
+        if (p && views.has(p.title)) out.set(t, views.get(p.title));
       }
     }
     return out;

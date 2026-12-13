@@ -307,13 +307,41 @@ test('pipeline: answers without wiki or popularity stay unranked (purple)', asyn
 });
 
 test('pipeline: pageviews failure falls back to sitelinks, else unranked', async () => {
-  const raw = answers(10).map((a, i) => (i < 5 ? { ...a, sitelinks: 50 - i } : a));
+  const raw = answers(10).map((a, i) => (i < 9 ? { ...a, sitelinks: 50 - i } : a));
   const out = await resolveCandidate(one(raw), fakeSrc({ failPageviews: true }));
   assert.equal(out.answers[0].popularity, 50);
-  assert.equal(out.answers[4].popularity, 46);
-  assert.equal(out.answers[4].tier, 'eleven');
-  assert.equal(out.answers[7].popularity, undefined);
-  assert.equal(out.answers[7].tier, 'purple');
+  assert.equal(out.answers[8].popularity, 42);
+  assert.equal(out.answers[8].tier, 'eleven');
+  assert.equal(out.answers[9].popularity, undefined);
+  assert.equal(out.answers[9].tier, 'purple');
+});
+
+test('pipeline: pageviews failure and too few sitelinks fails the candidate', async () => {
+  const raw = answers(10).map((a, i) => (i < 5 ? { ...a, sitelinks: 50 - i } : a));
+  await assert.rejects(resolveCandidate(one(raw), fakeSrc({ failPageviews: true })), /rank/);
+});
+
+test('pipeline: partial pageviews (<80%) fall back to sitelinks for every answer', async () => {
+  const raw = answers(10).map((a, i) => ({ ...a, sitelinks: 100 - i }));
+  // only half the titles come back with data (absent from the map)
+  const src = fakeSrc({ views: (t) => (Number(/(\d+)$/.exec(t)[1]) % 2 ? undefined : 5000) });
+  const out = await resolveCandidate(one(raw), src);
+  assert.deepEqual(out.answers.map((a) => a.popularity), raw.map((a) => a.sitelinks));
+  assert.equal(out.gem.answer, 'Ans Number9');
+});
+
+test('pipeline: partial pageviews and no sitelinks fails the candidate (never all purple)', async () => {
+  const src = fakeSrc({ views: (t) => (Number(/(\d+)$/.exec(t)[1]) < 5 ? 100 + Number(/(\d+)$/.exec(t)[1]) : undefined) });
+  await assert.rejects(resolveCandidate(one(answers(10)), src), /rank/);
+});
+
+test('pipeline: >=80% pageviews keep pageviews; the rest stay unranked', async () => {
+  const raw = answers(10).map((a, i) => ({ ...a, sitelinks: 100 - i }));
+  const src = fakeSrc({ views: (t) => (t === 'Ans 3' ? undefined : 5000 - Number(/(\d+)$/.exec(t)[1])) });
+  const out = await resolveCandidate(one(raw), src);
+  assert.equal(out.answers[0].popularity, 5000);
+  assert.equal(out.answers[3].popularity, undefined);
+  assert.equal(out.answers[3].tier, 'purple');
 });
 
 test('pipeline: summary failure omits the fact but keeps the gem', async () => {
@@ -454,24 +482,24 @@ test('a timed-out recipe cannot keep issuing sequential source calls', async () 
 test('ambiguous auto aliases are dropped; recipe aliases stay', async () => {
   const src = fakeSrc();
   const raw = [
-    { answer: 'Need for Speed: Carbon', aliases: ['NFS'] },
-    { answer: 'Need for Speed: Rivals', aliases: ['NFS'] },
-    { answer: 'Need for Speed: Heat' },
-    { answer: 'Need for Speed: Payback' },
+    { answer: 'Need for Speed: Carbon', aliases: ['NFS'], popularity: 51 },
+    { answer: 'Need for Speed: Rivals', aliases: ['NFS'], popularity: 51 },
+    { answer: 'Need for Speed: Heat', popularity: 52 },
+    { answer: 'Need for Speed: Payback', popularity: 53 },
     ...answers(8),
   ];
   const out = await resolveCandidate(one(raw), src);
   const a = (n) => out.answers.find((x) => x.answer === n);
   assert.ok(a('Need for Speed: Carbon').aliases.includes('NFS'));
   assert.ok(a('Need for Speed: Carbon').aliases.includes('Carbon'));
-  const raw2 = [{ answer: 'Max Verstappen' }, { answer: 'Jos Verstappen' }, ...answers(8)];
+  const raw2 = [{ answer: 'Max Verstappen', popularity: 61 }, { answer: 'Jos Verstappen', popularity: 62 }, ...answers(8)];
   const o2 = await resolveCandidate(one(raw2), src);
   // single-token surnames stay shared; judge picks the most popular
   assert.ok(o2.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
   assert.ok(o2.answers.find((x) => x.answer === 'Jos Verstappen').aliases.includes('Verstappen'));
   const ver = o2.answers.map((x) => ({ ...x, popularity: x.answer === 'Max Verstappen' ? 9e9 : (x.popularity ?? 0) }));
   assert.equal(judge({ answers: ver }, 'Verstappen').answer.answer, 'Max Verstappen');
-  const o3 = await resolveCandidate(one([{ answer: 'Max Verstappen', aliases: ['Verstappen'] }, { answer: 'Jos Verstappen' }, ...answers(8)]), src);
+  const o3 = await resolveCandidate(one([{ answer: 'Max Verstappen', aliases: ['Verstappen'], popularity: 61 }, { answer: 'Jos Verstappen', popularity: 62 }, ...answers(8)]), src);
   assert.ok(o3.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
 });
 
@@ -484,8 +512,8 @@ test('firstSentence trade-off: a sentence ending in a single capital is not spli
 test('shared MULTI-word auto aliases are dropped, symmetric with recipe aliases', async () => {
   const src = fakeSrc();
   const out = await resolveCandidate(one([
-    { answer: 'Need for Speed: Heat' }, { answer: 'Need for Speed: Payback' },
-    { answer: 'Gran Turismo 3: A-Spec', aliases: ['Gran Turismo 3'] }, { answer: 'Gran Turismo 3: Other' },
+    { answer: 'Need for Speed: Heat', popularity: 52 }, { answer: 'Need for Speed: Payback', popularity: 53 },
+    { answer: 'Gran Turismo 3: A-Spec', aliases: ['Gran Turismo 3'], popularity: 54 }, { answer: 'Gran Turismo 3: Other', popularity: 55 },
     ...answers(8),
   ]), src);
   const al = (n) => out.answers.find((x) => x.answer === n).aliases;

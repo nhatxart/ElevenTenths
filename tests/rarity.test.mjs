@@ -50,9 +50,18 @@ test('answers without popularity are purple and not ranked', () => {
   assert.equal(count(out, 'eleven'), 1);
 });
 
-test('all unranked: everything purple, no eleven', () => {
-  const out = assignTiers([{ answer: 'a' }, { answer: 'b' }]);
-  assert.deepEqual(out.map((a) => a.tier), ['purple', 'purple']);
+test('all unranked: throws instead of shipping an all-purple set', () => {
+  assert.throws(() => assignTiers([{ answer: 'a' }, { answer: 'b' }]), RangeError);
+});
+
+test('fewer than 80% ranked: throws', () => {
+  const raw = [...mk(7), ...['X1', 'X2', 'X3'].map((answer) => ({ answer, wiki: answer }))];
+  assert.throws(() => assignTiers(raw), /rank/);
+  // zero popularity does not count as ranked either
+  const z = [...mk(7), ...['X1', 'X2', 'X3'].map((answer) => ({ answer, wiki: answer, popularity: 0 }))];
+  assert.throws(() => assignTiers(z), /rank/);
+  // exactly 80% is enough
+  assert.doesNotThrow(() => assignTiers([...mk(8), { answer: 'X1' }, { answer: 'X2' }]));
 });
 
 test('8 answers: every tier count >= 1 except oversteer', () => {
@@ -100,14 +109,42 @@ test('no oversteer when all sitelinks are equal (undefined slope)', () => {
   assert.equal(count(assignTiers(raw), 'oversteer'), 0);
 });
 
-test('ties are ordered deterministically by answer', () => {
-  const raw = ['d', 'b', 'a', 'c', 'e', 'f', 'g', 'h'].map((answer) => ({ answer, wiki: answer, popularity: 5 }));
+test('ties are broken stably but not alphabetically', () => {
+  const names = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliet'];
+  const top = mk(10).map((r) => ({ ...r, popularity: r.popularity * 1000 }));
+  const raw = [...top, ...names.map((answer) => ({ answer, wiki: answer, popularity: 5 }))];
   const a = assignTiers(raw);
   const b = assignTiers([...raw].reverse());
   const m = (out) => Object.fromEntries(out.map((x) => [x.answer, x.tier]));
   assert.deepEqual(m(a), m(b));
-  assert.equal(m(a).a, 'yellow');
-  assert.equal(m(a).h, 'eleven');
+  const order = ['yellow', 'oversteer', 'green', 'latebraker', 'purple', 'eleven'];
+  const rank = (x) => order.indexOf(m(a)[x]);
+  assert.ok(new Set(names.map(rank)).size > 1, 'tied block spans tiers');
+  // some alphabetically earlier name sits in a rarer tier than a later one
+  const inverted = names.some((x, i) => names.slice(i + 1).some((y) => rank(x) > rank(y)));
+  assert.ok(inverted, 'tie-break is not alphabetical');
+});
+
+test('gem is not the alphabetically last of answers tied at the bottom', () => {
+  // 12 ranked answers, then 2 Z-names tied at zero views: the gem must come from the ranked ones.
+  const raw = [...mk(12), { answer: 'Zolder', wiki: 'Zolder', popularity: 0 }, { answer: 'Zytek', wiki: 'Zytek', popularity: 0 }];
+  const out = assignTiers(raw);
+  const gem = out.find((a) => a.tier === 'eleven');
+  assert.equal(gem.answer, 'A11');
+  assert.equal(out.find((a) => a.answer === 'Zolder').tier, 'purple');
+  assert.equal(out.find((a) => a.answer === 'Zytek').tier, 'purple');
+});
+
+test('gem is never picked from a tie', () => {
+  // the two least popular answers tie at 1: the gem is the rarest untied answer.
+  const raw = [...mk(10).map((r) => ({ ...r, popularity: r.popularity + 10 })), { answer: 'Zakspeed', wiki: 'Z1', popularity: 1 }, { answer: 'Zeltweg', wiki: 'Z2', popularity: 1 }];
+  const out = assignTiers(raw);
+  assert.equal(out.find((a) => a.tier === 'eleven').answer, 'A09');
+});
+
+test('all ranked answers tied: no usable gem, throws', () => {
+  const raw = ['d', 'b', 'a', 'c', 'e', 'f', 'g', 'h'].map((answer) => ({ answer, wiki: answer, popularity: 5 }));
+  assert.throws(() => assignTiers(raw), /gem/);
 });
 
 test('keeps input order, does not mutate input', () => {
