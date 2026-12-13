@@ -5,7 +5,7 @@
 import { challengeFor, encodeChallenge, lapTime, formatLap, TIERS, TIER_INDEX, GROUPS } from '../../engine/index.mjs';
 import { h, tierLabel, tierOf, answersByTier, gemFact, shareButtons, linkBtn, challengeLink, challengeLabel, todayUTC, mixFor, randomSeed } from '../kit.mjs';
 import * as warmup from './warmup.mjs';
-import { createStage, answerTurn } from './sector.mjs';
+import { createStage, createAnswerBar, answerTurn, waitNext } from './sector.mjs';
 import { towerTable } from './tower.mjs';
 
 export const MIN_PLAYERS = 2;
@@ -65,7 +65,7 @@ function setup(ctx) {
 
     const lapChoice = h('fieldset.choices',
       h('legend', 'Lap'),
-      ...[['daily', `Today's daily (7 sectors)`], ['q3', 'Quick race: 3 fresh sectors'], ['q5', 'Sprint: 5 fresh sectors']].map(([v, label], i) =>
+      ...[['daily', `Today's daily (7 sectors) — uses up everyone's solo daily on this device`], ['q3', 'Quick race: 3 fresh sectors'], ['q5', 'Sprint: 5 fresh sectors']].map(([v, label], i) =>
         h('label.check', h('input', { type: 'radio', name: 'lap', value: v, checked: i === 0 }), h('span', label))),
     );
     const collisions = h('input#collisions', { type: 'checkbox' });
@@ -83,7 +83,11 @@ function setup(ctx) {
       const names = slotNames([...list.querySelectorAll('input')].map((i) => i.value));
       const lap = form.querySelector('input[name=lap]:checked')?.value ?? 'daily';
       let challenge;
-      if (lap === 'daily') challenge = challengeFor({ date: todayUTC() });
+      if (lap === 'daily') {
+        challenge = challengeFor({ date: todayUTC() });
+        // The prompts will be seen: a solo lap of this daily is practice from now on.
+        ctx.store.daily.start(challenge.code, { via: 'night', track: challenge.track.id, date: todayUTC(), rounds: challenge.settings.rounds });
+      }
       else {
         const rounds = lap === 'q3' ? 3 : 5;
         challenge = challengeFor({ code: encodeChallenge({ kind: 'custom', seed: randomSeed(), groups: [...GROUPS], mix: mixFor(rounds), rounds, timer: 25 }) });
@@ -105,17 +109,21 @@ function start(ctx, { names, challenge, collisions }) {
 function night(ctx, { names, challenge, collisions, rounds }) {
   let stage;
   let panel;
+  let bar;
   const token = ctx.show((root) => {
     stage = createStage(ctx, { challenge, rounds });
-    panel = h('div.play-panel');
+    panel = h('div.card-slot');
+    bar = createAnswerBar();
     root.append(h('section.screen.play.night-play', { 'data-screen': 'night' },
       stage.el,
       h('div.lap-strip', h('span', `Race night · ${names.length} drivers`), collisions ? h('span.badge', 'Collisions') : null),
-      panel,
+      h('div.play-panel', panel, bar.el),
     ));
     ctx.audio.jingle('start');
     return () => { panel.__cancel?.(); stage.destroy(); };
   });
+  // Buttons that hand the device over focus the answer box inside the tap (iOS keyboard).
+  const waitTap = (btn) => new Promise((r) => btn.addEventListener('click', () => { bar.focus(); r(); }, { once: true }));
 
   const players = names.map((name) => ({ name, tiers: [], points: 0, answers: [] }));
   const waitClick = (btn) => new Promise((r) => btn.addEventListener('click', r, { once: true }));
@@ -136,16 +144,17 @@ function night(ctx, { names, challenge, collisions, rounds }) {
           h('p.dim', 'Everyone else: eyes off the screen.'),
           ready,
         ));
-        ready.focus({ preventScroll: true });
-        await waitClick(ready);
+        bar.input.value = '';
+        bar.setMode('idle', { placeholder: `Waiting for ${players[p].name}…` });
+        await waitTap(ready);
         if (!ctx.alive(token)) return;
-        const o = await answerTurn(ctx, panel, { round, index: i, total: rounds.length, timer: challenge.settings.timer, stage, who: players[p].name });
+        const o = await answerTurn(ctx, panel, bar, { round, index: i, total: rounds.length, timer: challenge.settings.timer, stage, who: players[p].name });
         if (!ctx.alive(token)) return;
         outcomes.push(o);
+        bar.input.value = '';
         if (p < players.length - 1) {
           const hide = h('button.btn.primary', { type: 'button', 'data-act': 'locked' }, 'Hide & pass »');
           panel.replaceChildren(h('div.curtain.locked', h('h2', '🔒 Locked in'), h('p.dim', 'Your answer is hidden until the sector reveal.'), hide));
-          hide.focus({ preventScroll: true });
           await waitClick(hide);
         }
       }
@@ -180,8 +189,8 @@ function night(ctx, { names, challenge, collisions, rounds }) {
         answersByTier(round),
         h('div.row.next-row', next),
       ));
-      next.focus({ preventScroll: true });
-      await waitClick(next);
+      panel.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+      await waitNext(bar, next, last ? 'podium' : 'next sector');
     }
     if (!ctx.alive(token)) return;
     ctx.audio.jingle('finish');

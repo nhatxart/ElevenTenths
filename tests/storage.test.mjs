@@ -106,13 +106,13 @@ test('import rejects junk without throwing', () => {
 
 test('friends: stores decoded results by challenge, dedupes, ignores garbage', () => {
   const { s } = fresh();
-  const code = encodeResult({ challenge: 'd.2026-12-11', name: 'Ana', tiers: [1, 3, 5, 6, 0, 2, 4] });
+  const code = encodeResult({ challenge: 'd.2026-12-11', name: 'Driver A', tiers: [1, 3, 5, 6, 0, 2, 4] });
   const r = s.friends.add(`https://example.org/game/#r=${code}`);
-  assert.equal(r.name, 'Ana');
+  assert.equal(r.name, 'Driver A');
   assert.equal(r.code, code);
   s.friends.add(code);
   assert.equal(s.friends.add('#r=garbage'), null);
-  s.friends.add(encodeResult({ challenge: 'd.2026-12-10', name: 'Ben', tiers: [1, 1, 1] }));
+  s.friends.add(encodeResult({ challenge: 'd.2026-12-10', name: 'Ben', tiers: [1, 1, 1, 1, 1, 1, 1] }));
   assert.equal(s.friends.list('d.2026-12-11').length, 1);
   assert.equal(s.friends.list().length, 2);
 });
@@ -133,4 +133,74 @@ test('a throwing storage degrades to defaults instead of crashing', () => {
   assert.deepEqual(s.history.add(lap('d.2026-12-11', '2026-12-11')), { recorded: false, practice: false });
   assert.equal(s.history.list().length, 0);
   assert.equal(s.sessionCache.get('x'), null);
+});
+
+// ---------- fix round 1 ----------
+const seven = [1, 3, 5, 6, 0, 2, 4];
+
+test('streak only counts a daily played on its own date or the next UTC day', () => {
+  const { s } = fresh();
+  s.history.add(lap('d.2026-12-09', '2026-12-09'));
+  s.history.add(lap('d.2026-12-10', '2026-12-11')); // finished just after midnight
+  s.history.add(lap('d.2026-12-11', '2026-12-11'));
+  assert.equal(s.history.stats({ today: '2026-12-11' }).streak, 3);
+  const b = fresh().s;
+  b.history.add(lap('d.2026-12-10', '2026-12-10'));
+  b.history.add(lap('d.2026-12-08', '2026-12-11')); // an old daily played late
+  b.history.add(lap('d.2026-12-09', '2026-12-11'));
+  assert.equal(b.history.stats({ today: '2026-12-10' }).streak, 1, 'old dailies do not back-fill');
+});
+
+test('friends.add rejects a result whose sector count does not match its challenge', () => {
+  const { s } = fresh();
+  assert.equal(s.friends.add(encodeResult({ challenge: 'd.2026-12-11', name: 'Driver A', tiers: [1, 2, 3] })), null);
+  assert.equal(s.friends.add(encodeResult({ challenge: 'c1.abc.7.111.3.0', name: 'Driver A', tiers: [1, 2, 3, 4] })), null);
+  assert.ok(s.friends.add(encodeResult({ challenge: 'c1.abc.7.111.3.0', name: 'Driver A', tiers: [1, 2, 3] })));
+});
+
+test('isOwnResult spots my own recorded lap under my name', () => {
+  const { s } = fresh();
+  s.history.add(lap('d.2026-12-11', '2026-12-11', { tiers: seven }));
+  const mine = { challenge: 'd.2026-12-11', name: 'Driver A', tiers: seven };
+  assert.equal(s.history.isOwnResult(mine, 'Driver A'), true);
+  assert.equal(s.history.isOwnResult({ ...mine, name: 'Driver B' }, 'Driver A'), false);
+  assert.equal(s.history.isOwnResult({ ...mine, tiers: [0, 0, 0, 0, 0, 0, 0] }, 'Driver A'), false);
+  assert.equal(s.history.isOwnResult(mine, ''), false, 'no name set: default share name is Driver');
+  assert.equal(s.history.isOwnResult({ ...mine, name: 'Driver' }, ''), true);
+});
+
+test('a started daily is used up; an abandoned solo lap settles as practice with Barriers for the rest', () => {
+  const { s } = fresh();
+  const code = 'd.2026-12-11';
+  assert.equal(s.daily.used(code), false);
+  s.daily.start(code, { track: 'monza', date: '2026-12-11', groups: ['rally', 'rally', 'technical', 'rally', 'rally', 'rally', 'rally'] });
+  s.daily.progress(code, [6, 5]);
+  assert.equal(s.daily.used(code), true);
+  assert.equal(s.history.played(code), false);
+  assert.equal(s.daily.settle(), 1);
+  const [e] = s.history.list();
+  assert.deepEqual(e.tiers, [6, 5, 0, 0, 0, 0, 0]);
+  assert.equal(e.abandoned, true);
+  assert.equal(e.lapMs, Math.round(79500 * (1 + 0.25 * (1 - 185 / 700))));
+  assert.equal(s.daily.get(code), null);
+  assert.equal(s.daily.used(code), true);
+  assert.equal(s.daily.settle(), 0, 'idempotent');
+  assert.equal(s.history.add(lap(code, '2026-12-11')).practice, true);
+});
+
+test('a finished lap clears its marker; race-night use blocks a recorded solo lap without a history entry', () => {
+  const { s } = fresh();
+  s.daily.start('d.2026-12-11', { track: 'suzuka', date: '2026-12-11', rounds: 7 });
+  s.history.add(lap('d.2026-12-11', '2026-12-11', { tiers: seven }));
+  s.daily.finish('d.2026-12-11');
+  assert.equal(s.daily.settle(), 0);
+  assert.equal(s.history.list().length, 1);
+
+  s.daily.start('d.2026-12-12', { via: 'night', date: '2026-12-12', track: 'suzuka', rounds: 7 });
+  assert.equal(s.daily.used('d.2026-12-12'), true);
+  assert.equal(s.daily.settle(), 0);
+  assert.equal(s.history.played('d.2026-12-12'), false);
+  assert.equal(s.daily.get('d.2026-12-12').via, 'night');
+  s.daily.start('d.2026-12-12', { track: 'suzuka', date: '2026-12-12', rounds: 7 });
+  assert.equal(s.daily.get('d.2026-12-12').via, 'night', 'first start wins');
 });

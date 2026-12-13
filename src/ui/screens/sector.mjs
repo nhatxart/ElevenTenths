@@ -39,21 +39,55 @@ export function createStage(ctx, { challenge, rounds }) {
 }
 
 /**
- * One answer turn in `panel`: preview, then input with the timer.
- * Resolves { input, result } where result is judge()'s output (a miss on pass/timeout).
+ * The answer bar: one input that lives for the whole lap, so the phone keyboard can
+ * stay up. It is never readonly or disabled (iOS only opens the keyboard for an
+ * editable input focused inside a user gesture); instead `mode` decides what a
+ * submit means: 'idle' and 'preview' ignore it, 'answer' judges, 'reveal' = next.
  */
-export function answerTurn(ctx, panel, { round, index, total, timer, stage, who }) {
+export function createAnswerBar() {
+  const input = h('input.answer-input', {
+    type: 'text', id: 'answer', name: 'answer', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off',
+    spellcheck: 'false', enterkeyhint: 'go', maxlength: '120', 'aria-label': 'Your answer', 'aria-describedby': 'prompt',
+  });
+  const go = h('button.btn.primary.go', { type: 'submit' }, 'GO');
+  const pass = h('button.btn.ghost.pass', { type: 'button' }, 'Pass');
+  const feedback = h('p.feedback', { role: 'status', 'aria-live': 'polite' });
+  const form = h('form.answer-form', { autocomplete: 'off' }, input, go, pass);
+  const bar = {
+    el: h('div.answer-bar', feedback, form),
+    input, go, pass, feedback,
+    mode: 'idle',
+    onSubmit: null,
+    onPass: null,
+    setMode(mode, { placeholder = '', goLabel = 'GO', canPass = false } = {}) {
+      bar.mode = mode;
+      input.dataset.mode = mode;
+      form.dataset.mode = mode;
+      input.placeholder = placeholder;
+      go.textContent = goLabel;
+      pass.hidden = !canPass;
+    },
+    /** Focus without scrolling; call from inside a tap/click handler for iOS. */
+    focus() { if (document.activeElement !== input) input.focus({ preventScroll: true }); },
+  };
+  form.addEventListener('submit', (ev) => { ev.preventDefault(); bar.onSubmit?.(input.value); });
+  pass.addEventListener('click', () => bar.onPass?.());
+  bar.setMode('idle', { placeholder: 'Waiting for the lights…' });
+  return bar;
+}
+
+/**
+ * One answer turn: the prompt card goes in `slot`, the shared `bar` takes the input.
+ * 3 s preview (submits ignored), then the timer. Rejected answers retry while time
+ * remains; on timeout the text left in the box is checked once.
+ * Resolves { input, result } (result from judge(); a miss on pass/timeout).
+ * `onOpen` fires when the answer box opens.
+ */
+export function answerTurn(ctx, slot, bar, { round, index, total, timer, stage, who, onOpen }) {
   return new Promise((resolve) => {
     const secs = h('span.secs', '');
     const fill = h('span.fill');
-    const input = h('input.answer-input', {
-      type: 'text', id: 'answer', name: 'answer', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false',
-      enterkeyhint: 'go', maxlength: '120', placeholder: 'Get ready…', 'aria-label': 'Your answer', readOnly: true,
-    });
-    const go = h('button.btn.primary.go', { type: 'submit', disabled: true }, 'GO');
-    const pass = h('button.btn.ghost.pass', { type: 'button', disabled: true }, 'Pass');
-    const feedback = h('p.feedback', { role: 'status', 'aria-live': 'polite' });
-    const form = h('form.answer-form', { autocomplete: 'off' }, input, go, pass);
+    const cue = h('span.sr-only', { 'aria-live': 'polite' });
     const card = h('div.prompt-card', { 'data-difficulty': round.difficulty },
       h('div.meta',
         h('span', `S${index + 1}/${total}`),
@@ -62,50 +96,58 @@ export function answerTurn(ctx, panel, { round, index, total, timer, stage, who 
       ),
       h('h2.prompt', { id: 'prompt' }, round.prompt),
       h('div.timer', { 'aria-hidden': 'true', hidden: !timer }, fill, secs),
+      cue,
     );
-    panel.replaceChildren(card, form, feedback);
-    input.focus({ preventScroll: true });
+    slot.replaceChildren(card);
+    bar.input.value = '';
+    bar.feedback.textContent = '';
 
     let deadline = 0;
     let iv = 0;
     let lastSec = -1;
     let done = false;
+    const miss = (text) => ({ input: text, result: { ok: false, input: text, tier: 'barriers', points: 0, corrected: false } });
     const finish = (value) => {
       if (done) return;
       done = true;
       clearInterval(iv);
+      clearInterval(countdown);
       clearTimeout(previewTimer);
-      input.readOnly = true;
-      go.disabled = true;
-      pass.disabled = true;
+      bar.onSubmit = null;
+      bar.onPass = null;
+      bar.setMode('idle');
       resolve(value);
     };
-    const miss = (text) => ({ input: text, result: { ok: false, input: text, tier: 'barriers', points: 0, corrected: false } });
 
-    // Preview: the prompt is readable but the box is locked.
+    // Preview: the prompt is readable; typing is allowed but submits are ignored.
     stage?.setSpeed(0.45);
+    bar.setMode('preview', { placeholder: 'Read the prompt…' });
     let left = Math.ceil(PREVIEW_MS / 1000);
-    secs.textContent = '';
-    feedback.textContent = `Read the prompt… ${left}`;
+    bar.feedback.textContent = `Lights in ${left}…`;
     const countdown = setInterval(() => {
       left -= 1;
-      if (left > 0) feedback.textContent = `Read the prompt… ${left}`;
+      if (left > 0) bar.feedback.textContent = `Lights in ${left}…`;
     }, 1000);
-    const previewTimer = setTimeout(() => {
-      clearInterval(countdown);
-      if (done) return;
-      start();
-    }, PREVIEW_MS);
-    panel.__cancel = () => { clearInterval(countdown); finish(miss('')); };
+    const previewTimer = setTimeout(() => { clearInterval(countdown); if (!done) start(); }, PREVIEW_MS);
+    bar.onSubmit = () => { bar.feedback.textContent = 'Wait for the lights…'; };
+    slot.__cancel = () => finish(miss(''));
 
     function start() {
       stage?.setSpeed(0.85);
-      input.readOnly = false;
-      input.placeholder = 'Type any correct answer';
-      go.disabled = false;
-      pass.disabled = false;
-      feedback.textContent = '';
-      input.focus({ preventScroll: true });
+      bar.setMode('answer', { placeholder: 'Type any correct answer', canPass: true });
+      bar.feedback.textContent = '';
+      onOpen?.();
+      bar.onSubmit = (text) => {
+        if (!text.trim()) { bar.feedback.textContent = 'Type an answer, or Pass.'; return; }
+        const r = judge(round, text);
+        if (r.ok) { finish({ input: text, result: r }); return; }
+        bar.feedback.textContent = `No match for “${text.trim()}”. Try again${timer ? ' while the clock runs' : ''}.`;
+        card.classList.remove('shake');
+        void card.offsetWidth; // restart the animation
+        card.classList.add('shake');
+        bar.input.select();
+      };
+      bar.onPass = () => finish(miss(''));
       if (timer > 0) {
         deadline = performance.now() + timer * 1000;
         const draw = () => {
@@ -117,10 +159,10 @@ export function answerTurn(ctx, panel, { round, index, total, timer, stage, who 
           if (s !== lastSec) {
             lastSec = s;
             if (s > 0) ctx.audio.tick(s);
+            if (s === 5) cue.textContent = '5 seconds left';
           }
           if (ms <= 0) {
-            // Time: whatever is left in the box is checked once.
-            const text = input.value;
+            const text = bar.input.value;
             const r = judge(round, text);
             finish(r.ok ? { input: text, result: r } : miss(text));
           }
@@ -129,21 +171,21 @@ export function answerTurn(ctx, panel, { round, index, total, timer, stage, who 
         iv = setInterval(draw, 100);
       }
     }
+  });
+}
 
-    form.addEventListener('submit', (ev) => {
-      ev.preventDefault();
-      if (done || input.readOnly) return;
-      const text = input.value;
-      if (!text.trim()) { feedback.textContent = 'Type an answer, or Pass.'; return; }
-      const r = judge(round, text);
-      if (r.ok) { finish({ input: text, result: r }); return; }
-      feedback.textContent = `No match for “${text.trim()}”. Try again${timer ? ' while the clock runs' : ''}.`;
-      card.classList.remove('shake');
-      void card.offsetWidth; // restart the animation
-      card.classList.add('shake');
-      input.select();
-    });
-    pass.addEventListener('click', () => { if (!done && !input.readOnly) finish(miss('')); });
+/**
+ * Wait for "next": the Next button or Enter in the bar. The button handler focuses
+ * the input inside the tap, so the keyboard comes back for the next sector.
+ */
+export function waitNext(bar, button, label) {
+  bar.input.value = '';
+  bar.setMode('reveal', { placeholder: `Enter: ${label}`, goLabel: 'NEXT' });
+  return new Promise((resolve) => {
+    const go = () => { bar.onSubmit = null; button.removeEventListener('click', click); resolve(); };
+    const click = () => { bar.focus(); go(); };
+    button.addEventListener('click', click);
+    bar.onSubmit = go;
   });
 }
 
@@ -162,47 +204,65 @@ export function revealView(round, { input, result }, { points = result.points, n
   );
 }
 
-/** Solo lap. Calls onFinish({ tiers, answers, score, lapMs }). */
-export function show(ctx, { challenge, rounds, practice, onFinish }) {
+/** Solo lap. Calls onStart() when the first box opens, onProgress(tiers), onFinish({...}). */
+export function show(ctx, { challenge, rounds, practice, onStart, onProgress, onFinish }) {
   let stage;
-  let panel;
+  let slot;
+  let bar;
   const token = ctx.show((root) => {
     stage = createStage(ctx, { challenge, rounds });
-    panel = h('div.play-panel');
+    slot = h('div.card-slot');
+    bar = createAnswerBar();
     root.append(h('section.screen.play', { 'data-screen': 'sector' },
       stage.el,
       h('div.lap-strip',
         h('span', challengeLabel(challenge)),
         practice ? h('span.badge', 'Practice') : null,
       ),
-      panel,
+      h('div.play-panel', slot, bar.el),
     ));
-    ctx.audio.jingle('start');
-    return () => { panel.__cancel?.(); stage.destroy(); };
+    return () => { slot.__cancel?.(); stage.destroy(); };
   });
 
   const tiers = [];
   const answers = [];
   let score = 0;
   (async () => {
+    // A real tap starts the lap: it focuses the answer box inside the gesture,
+    // which is what lets iOS open the keyboard.
+    const lights = h('button.btn.primary.big', { type: 'button', 'data-act': 'lights' }, 'Lights out »');
+    slot.replaceChildren(h('div.curtain.start-card',
+      h('p.kicker', `${rounds.length} sectors · ${challenge.settings.timer ? `${challenge.settings.timer} s each` : 'untimed'}`),
+      h('h2', challenge.track.name),
+      h('p.dim', 'Each sector: 3 s to read, then type any correct answer. Rarer scores more.'),
+      lights,
+    ));
+    lights.focus({ preventScroll: true });
+    await new Promise((r) => lights.addEventListener('click', () => { bar.focus(); r(); }, { once: true }));
+    if (!ctx.alive(token)) return;
+    ctx.audio.jingle('start');
     for (let i = 0; i < rounds.length; i++) {
       if (!ctx.alive(token)) return;
       stage.scene.setSector(i, rounds.length);
-      const outcome = await answerTurn(ctx, panel, { round: rounds[i], index: i, total: rounds.length, timer: challenge.settings.timer, stage });
+      const outcome = await answerTurn(ctx, slot, bar, {
+        round: rounds[i], index: i, total: rounds.length, timer: challenge.settings.timer, stage,
+        onOpen: i === 0 ? onStart : undefined,
+      });
       if (!ctx.alive(token)) return;
       const tierId = outcome.result.ok ? outcome.result.tier : 'barriers';
       tiers.push(TIER_INDEX[tierId]);
       answers.push(outcome.result.ok ? outcome.result.answer.answer : '');
       score += outcome.result.points;
+      onProgress?.(tiers);
       stage.scene.setTowerColors(tiers.map((t) => TIERS[t].id));
       stage.setSpeed(0.7);
       stage.playTier(tierId);
       const last = i === rounds.length - 1;
-      const next = h('button.btn.primary.next', { type: 'button', 'data-act': 'next' }, last ? 'Chequered flag »' : 'Next sector »');
-      panel.replaceChildren(revealView(rounds[i], outcome), h('div.row.next-row', next));
-      next.focus({ preventScroll: true });
-      panel.scrollIntoView?.({ block: 'nearest' });
-      await new Promise((r) => next.addEventListener('click', r, { once: true }));
+      const label = last ? 'Chequered flag »' : 'Next sector »';
+      const next = h('button.btn.primary.next', { type: 'button', 'data-act': 'next' }, label);
+      slot.replaceChildren(revealView(rounds[i], outcome), h('div.row.next-row', next));
+      slot.scrollIntoView?.({ block: 'start', behavior: 'instant' });
+      await waitNext(bar, next, last ? 'chequered flag' : 'next sector');
     }
     if (!ctx.alive(token)) return;
     ctx.audio.jingle('finish');

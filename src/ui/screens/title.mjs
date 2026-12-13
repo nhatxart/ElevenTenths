@@ -7,6 +7,7 @@ export function show(ctx) {
   const today = todayUTC();
   const daily = challengeFor({ date: today });
   const done = ctx.store.history.list().find((e) => e.challenge === daily.code);
+  const night = !done && ctx.store.daily.get(daily.code)?.via === 'night';
   const { streak } = ctx.store.history.stats();
 
   ctx.show((root) => {
@@ -24,9 +25,13 @@ export function show(ctx) {
       done
         ? [
           h('p', 'Lap set: ', h('strong', formatLap(done.lapMs)), ' ', h('span.emoji-row', done.tiers.map((t) => tierOf(t).emoji).join(''))),
+          done.abandoned ? h('p.note', 'Left unfinished: the sectors you didn\'t play count as Barriers.') : null,
           h('div.row', linkBtn(`#d=${today}`, 'Practice lap »'), linkBtn(`#tower`, 'Timing tower')),
         ]
-        : [
+        : night ? [
+          h('p', 'Used in race night on this device. Solo laps today are practice.'),
+          h('div.row', linkBtn(`#d=${today}`, 'Practice lap »'), linkBtn('#night', 'Race night')),
+        ] : [
           h('p', '7 sectors. Type any correct answer: the rarer it is, the faster your lap.'),
           h('div.row', h('a.btn.primary.big', { href: `#d=${today}`, 'data-act': 'play-daily', autofocus: true }, 'Start today\'s lap »')),
         ],

@@ -4,7 +4,7 @@ import { encodeResult, shareText, formatLap } from '../../engine/index.mjs';
 import { h, tierOf, lapOfTiers, SYMBOL, resultLink, challengeLink, challengeLabel, shareButtons, linkBtn, copyText } from '../kit.mjs';
 import { towerTable } from './tower.mjs';
 
-export function show(ctx, { challenge, rounds, result, practice, recorded, friend }) {
+export function show(ctx, { challenge, rounds, result, practice, recorded, friend, saveFailed = false, firstRun = null, usedInNight = false }) {
   ctx.show((root) => {
     const nameInput = h('input#share-name', {
       type: 'text', maxlength: '12', value: ctx.settings.name, placeholder: 'Driver', autocomplete: 'nickname', 'aria-label': 'Your name on the share card',
@@ -56,7 +56,9 @@ export function show(ctx, { challenge, rounds, result, practice, recorded, frien
         h('p.lap-big#lap', formatLap(result.lapMs)),
         h('p.score', `${result.score} / ${result.tiers.length * 100} pts`),
         h('div.tier-row', { 'aria-label': 'Sector tiers' }, result.tiers.map((t) => h('span', { title: tierOf(t).name }, tierOf(t).emoji))),
-        practice ? h('p.note', 'Practice lap: your first lap on this daily stays in the record.') : recorded ? h('p.note.ok', 'Lap recorded in your garage.') : null,
+        practice ? h('p.note', practiceNote(firstRun, usedInNight)) : null,
+        recorded ? h('p.note.ok', 'Lap recorded in your garage.') : null,
+        saveFailed ? h('p.note.warn', "Couldn't save this lap (browser storage full or blocked).") : null,
         friend ? h('p.note.versus', versus(friend, result, challenge)) : null,
       ),
       hasFriends ? h('div.panel', towerSlot) : null,
@@ -93,4 +95,10 @@ function versus(friend, result, challenge) {
   if (result.lapMs < theirs) return `Versus ${friend.name} (${formatLap(theirs)}): you beat them by ${(-gap).toFixed(3)} s!`;
   if (result.lapMs === theirs) return `Versus ${friend.name}: a dead heat at ${formatLap(theirs)}.`;
   return `Versus ${friend.name} (${formatLap(theirs)}): they were ${gap} s quicker this time.`;
+}
+
+function practiceNote(firstRun, usedInNight) {
+  if (usedInNight && !firstRun) return 'Practice lap: today\'s daily was used in race night on this device, so solo laps are not recorded.';
+  if (firstRun?.abandoned) return `Practice lap: your first run was left unfinished and stays in the record at ${formatLap(firstRun.lapMs)}, with Barriers for the sectors you didn't play.`;
+  return 'Practice lap: your first lap on this daily stays in the record.';
 }

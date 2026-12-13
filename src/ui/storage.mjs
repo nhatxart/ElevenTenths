@@ -4,8 +4,10 @@
 import { decodeResult, decodeChallenge, encodeResult } from '../engine/codes.mjs';
 import { TIERS } from '../engine/tiers.mjs';
 import { TRACKS, GROUPS } from '../engine/tracks.mjs';
+import { lapTime } from '../engine/challenge.mjs';
 
-const KEYS = { settings: 'et:settings', history: 'et:history', friends: 'et:friends' };
+const KEYS = { settings: 'et:settings', history: 'et:history', friends: 'et:friends', started: 'et:started' };
+const MAX_STARTED = 60;
 const ROUNDS_PREFIX = 'et:rounds:';
 const MAX_HISTORY = 2000;
 const MAX_FRIENDS = 300;
@@ -73,7 +75,14 @@ export function cleanEntry(e) {
   if (Array.isArray(e.groups) && e.groups.length === e.tiers.length && e.groups.every((g) => GROUPS.includes(g))) {
     out.groups = [...e.groups];
   }
+  if (e.abandoned === true) out.abandoned = true;
   return out;
+}
+
+/** A decoded result is only usable when its sector count matches its challenge. */
+export function resultFits(r) {
+  const ch = r && decodeChallenge(r.challenge);
+  return !!ch && Array.isArray(r.tiers) && r.tiers.length === ch.rounds;
 }
 
 const entryKey = (e) => `${e.challenge}|${e.date}|${e.lapMs}|${e.tiers.join('')}`;
@@ -146,7 +155,12 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
      */
     stats({ today = Date.now() } = {}) {
       const entries = list();
-      const days = new Set(entries.map((e) => dailyDate(e.challenge)).filter(Boolean));
+      // A daily counts toward the streak only when played on its own UTC date, or the
+      // next day (a lap started before midnight). Old dailies never back-fill it.
+      const nextDay = (d) => utcDate(Date.parse(`${d}T00:00:00Z`) + DAY);
+      const days = new Set(entries
+        .filter((e) => { const d = dailyDate(e.challenge); return d && (e.date === d || e.date === nextDay(d)); })
+        .map((e) => dailyDate(e.challenge)));
       const t0 = typeof today === 'string' ? Date.parse(`${today}T00:00:00Z`) : new Date(today).getTime();
       let cursor = Date.parse(`${utcDate(t0)}T00:00:00Z`);
       if (!days.has(utcDate(cursor))) cursor -= DAY;
@@ -170,7 +184,81 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
       for (const b of Object.values(byGroup)) b.avg = Math.round(b.points / b.sectors);
       return { streak, best, tierCounts, byGroup, laps: entries.length };
     },
+    /** True when `r` (a decoded result) is my own recorded lap under my share name. */
+    isOwnResult(r, myName) {
+      if (!r) return false;
+      const name = String(myName ?? '').trim() || 'Driver';
+      if (r.name !== name) return false;
+      const t = r.tiers.join('');
+      return list().some((e) => e.challenge === r.challenge && e.tiers.join('') === t);
+    },
     clear() { store([]); },
+  };
+
+  // ---------- daily "started" markers (close the casual replay paths) ----------
+  const markers = () => {
+    const raw = read(local, KEYS.started, {});
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  };
+  const saveMarkers = (m) => {
+    const keys = Object.keys(m);
+    for (const k of keys.slice(0, Math.max(0, keys.length - MAX_STARTED))) delete m[k];
+    return write(local, KEYS.started, m);
+  };
+  const daily = {
+    /** Mark a daily as started (first sector input opened, or chosen for race night). First start wins. */
+    start(code, { track, date, groups, rounds, via = 'solo' } = {}) {
+      if (!dailyDate(code)) return false;
+      const m = markers();
+      if (m[code]) return true;
+      const n = Array.isArray(groups) ? groups.length : rounds ?? decodeChallenge(code)?.rounds ?? 7;
+      m[code] = { via: via === 'night' ? 'night' : 'solo', track, date, groups: Array.isArray(groups) ? groups : null, rounds: n, tiers: [] };
+      return saveMarkers(m);
+    },
+    /** Tiers played so far in a started solo daily. */
+    progress(code, tiers) {
+      const m = markers();
+      if (!m[code]) return false;
+      m[code].tiers = [...tiers];
+      return saveMarkers(m);
+    },
+    get(code) { return markers()[code] ?? null; },
+    finish(code) {
+      const m = markers();
+      if (!m[code] || m[code].via === 'night') return;
+      delete m[code];
+      saveMarkers(m);
+    },
+    /** A daily is used once it was recorded or started (solo or race night). */
+    used(code) { return history.played(code) || !!markers()[code]; },
+    /**
+     * Turn started-but-unfinished solo dailies into recorded laps, with Barriers for
+     * the unplayed sectors (flagged `abandoned`). Returns how many were settled.
+     */
+    settle() {
+      const m = markers();
+      let n = 0;
+      let changed = false;
+      for (const [code, mk] of Object.entries(m)) {
+        if (mk.via === 'night') continue;
+        if (!history.played(code)) {
+          const tiers = Array.from({ length: mk.rounds }, (_, i) => mk.tiers?.[i] ?? 0);
+          const track = TRACKS.find((t) => t.id === mk.track) ?? TRACKS[0];
+          const score = tiers.reduce((a, t) => a + (TIERS[t]?.points ?? 0), 0);
+          const r = history.add({
+            challenge: code, date: mk.date, track: track.id, tiers, abandoned: true,
+            lapMs: lapTime(score, tiers.length, track),
+            ...(mk.groups ? { groups: mk.groups } : {}),
+          });
+          if (!r.recorded) continue;
+          n += 1;
+        }
+        delete m[code];
+        changed = true;
+      }
+      if (changed) saveMarkers(m);
+      return n;
+    },
   };
 
   // ---------- export / import ----------
@@ -229,7 +317,7 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
     /** Save a friend's result code (link or bare code). Returns the decoded result, or null. */
     add(resultCode) {
       const r = decodeResult(resultCode);
-      if (!r) return null;
+      if (!r || !resultFits(r)) return null;
       const code = encodeResult(r);
       const codes = friendCodes().filter((c) => c !== code);
       codes.push(code);
@@ -255,7 +343,7 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
     },
   };
 
-  return { loadSettings, saveSettings, history, friends, sessionCache, exportCode, importCode };
+  return { loadSettings, saveSettings, history, daily, friends, sessionCache, exportCode, importCode };
 }
 
 let shared = null;

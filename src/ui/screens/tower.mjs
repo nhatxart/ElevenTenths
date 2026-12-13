@@ -2,6 +2,7 @@
 // #tower=<codes joined by ,> plus every friend's result collected from #r= links.
 import { decodeResult, encodeResult, challengeFor } from '../../engine/index.mjs';
 import { formatLap } from '../../engine/challenge.mjs';
+import { resultFits } from '../storage.mjs';
 import { h, tierChip, lapOfTiers, trackOf, linkBtn, challengeLabel, challengeHash, copyText } from '../kit.mjs';
 
 /**
@@ -48,10 +49,14 @@ function byChallenge(results) {
 }
 
 export function show(ctx, { codes = [] }) {
-  const pasted = codes.map((c) => ({ raw: c, r: decodeResult(c) }));
+  const pasted = codes.map((c) => {
+    const r = decodeResult(c);
+    return { raw: c, r: r && resultFits(r) ? r : null };
+  });
   const bad = pasted.filter((p) => !p.r).map((p) => p.raw);
-  const fromHash = pasted.filter((p) => p.r).map((p) => ({ ...p.r, code: encodeResult(p.r) }));
-  for (const r of fromHash) ctx.store.friends.add(r.code);
+  const fromHash = pasted.filter((p) => p.r).map((p) => ({ ...p.r, code: encodeResult(p.r) }))
+    .filter((r) => !ctx.store.history.isOwnResult(r, ctx.settings.name)); // your lap shows as the You row
+  // Codes in a #tower= link are shown, not saved: only opened #r= links become friends.
   const friends = ctx.store.friends.list();
   const groups = byChallenge([...fromHash, ...friends]);
   // Focus on the challenges named in the hash, if any.
@@ -68,7 +73,7 @@ export function show(ctx, { codes = [] }) {
       on: {
         click() {
           const items = area.value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
-          const good = items.map((s) => decodeResult(s.replace(/[.,;:!?)\]'"”’]+$/, ''))).filter(Boolean).map(encodeResult);
+          const good = items.map((s) => decodeResult(s.replace(/[.,;:!?)\]'"”’]+$/, ''))).filter((r) => r && resultFits(r)).map(encodeResult);
           if (!good.length) { err.textContent = items.length ? 'That link looks damaged: nothing readable in there.' : 'Paste at least one result link.'; return; }
           ctx.go(`#tower=${[...new Set([...fromHash.map((r) => r.code), ...good])].join(',')}`);
         },

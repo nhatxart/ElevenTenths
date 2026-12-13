@@ -203,7 +203,12 @@ canvas.scene {
   padding: 8px; background: var(--asphalt-2); border: var(--b) solid var(--ink);
 }
 .answer-input { font-size: 24px; }
-.answer-input[readonly] { opacity: 0.6; }
+.answer-form[data-mode=idle] .go, .answer-form[data-mode=preview] .go { opacity: 0.45; }
+.answer-form[data-mode=reveal] .go { min-width: 72px; }
+.answer-form .pass[hidden] { display: none; }
+.card-slot { display: flex; flex-direction: column; gap: 10px; }
+.start-card .btn { margin-top: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .feedback { margin: 0; }
 .shake { animation: shake 280ms steps(4) 1; }
 @keyframes shake { 25% { transform: translateX(-6px); } 50% { transform: translateX(6px); } 75% { transform: translateX(-3px); } }
@@ -229,7 +234,7 @@ details summary { cursor: pointer; color: var(--cyan); min-height: 32px; }
 .by-tier { border-left: 6px solid var(--c); padding: 4px 0 4px 10px; margin: 8px 0; }
 .by-tier-head { color: var(--c); }
 .by-tier-list { font-size: 20px; }
-.next-row { margin-top: 12px; position: sticky; bottom: 0; z-index: 2; padding: 8px 0; background: var(--panel); }
+.next-row { margin-top: 12px; }
 .next-row .btn { width: 100%; }
 
 /* ---------- flag ---------- */
@@ -373,5 +378,8 @@ table.plain th { font-size: 8px; color: var(--dim); }
 
 @media (prefers-reduced-motion: reduce) {
   .shake, .redflag-flag { animation: none; }
-  .btn { transition: none; }
+  .btn, .timer .fill { transition: none; }
 }
+/* The in-app Reduced motion setting applies the same rules. */
+.reduced-motion .shake, .reduced-motion .redflag-flag { animation: none; }
+.reduced-motion .btn, .reduced-motion .timer .fill { transition: none; }

@@ -7,6 +7,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answersByPrompt } from '../tests/fixtures/ui-fixture.mjs';
+import { encodeResult } from '../src/engine/codes.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = path.join(root, 'output', 'ui');
@@ -75,7 +76,7 @@ const answersFor = async (page) => {
   return list;
 };
 async function waitInput(page) {
-  await page.waitForSelector('#answer:not([readonly])', { timeout: 10000 });
+  await page.waitForSelector('#answer[data-mode=answer]', { timeout: 10000 });
 }
 async function submit(page, text) {
   await page.fill('#answer', text);
@@ -90,13 +91,23 @@ async function tierAfter(page) {
  * Play a solo lap. plan(i, answers) returns { wrong?, text } or 'pass'.
  * Returns the tier labels seen.
  */
-async function playLap(page, plan, { shots = {} } = {}) {
+async function playLap(page, plan, { shots = {}, enterForNext = false, checkPreview = false } = {}) {
   const tiers = [];
   await page.waitForSelector('[data-screen=sector]', { timeout: 15000 });
+  await page.click('[data-act=lights]');
+  check('Lights out tap focuses the answer box (iOS keyboard needs a gesture)', await page.evaluate(() => document.activeElement?.id === 'answer'));
   for (let i = 0; ; i++) {
     await page.waitForSelector('#answer', { timeout: 10000 });
     if (i === 0 && shots.preview) await shot(page, shots.preview);
+    if (i === 0 && checkPreview) {
+      await page.waitForSelector('#answer[data-mode=preview]');
+      await page.fill('#answer', 'early');
+      await page.press('#answer', 'Enter');
+      const fb = await page.locator('.feedback').innerText();
+      check('submits during the preview are ignored; the box stays editable', /Wait for the lights/.test(fb) && await page.locator('#answer[data-mode=preview]:not([readonly]):not([disabled])').count() === 1, fb);
+    }
     await waitInput(page);
+    if (i === 1) check('the answer box keeps focus between sectors', await page.evaluate(() => document.activeElement?.id === 'answer'));
     const answers = await answersFor(page);
     const step = plan(i, answers);
     if (i === 0 && shots.input) {
@@ -109,7 +120,7 @@ async function playLap(page, plan, { shots = {} } = {}) {
       if (step.wrong) {
         await submit(page, step.wrong);
         await page.waitForFunction(() => /No match/.test(document.querySelector('.feedback')?.textContent ?? ''));
-        check(`rejects wrong answer "${step.wrong}" and allows a retry`, await page.locator('#answer:not([readonly])').count() === 1);
+        check(`rejects wrong answer "${step.wrong}" and allows a retry`, await page.locator('#answer[data-mode=answer]').count() === 1);
       }
       await submit(page, step.text);
     }
@@ -122,7 +133,8 @@ async function playLap(page, plan, { shots = {} } = {}) {
     }
     const next = page.locator('button.next');
     const label = await next.innerText();
-    await next.click();
+    if (enterForNext) await page.press('#answer', 'Enter'); // keyboard "go" advances; the keyboard stays up
+    else await next.click();
     if (/Chequered/.test(label)) break;
   }
   await page.waitForSelector('[data-screen=flag]', { timeout: 10000 });
@@ -146,7 +158,7 @@ try {
     if (i === 1) return { text: a[0].toUpperCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '') }; // most popular, no accents
     if (i === 2) return 'pass';
     return { text: a[Math.floor(a.length / 2)] };
-  }, { shots: { preview: '02-sector-preview-desktop', input: '03-sector-input-desktop', reveal: '04-reveal-desktop', revealAt: 0 } });
+  }, { checkPreview: true, shots: { preview: '02-sector-preview-desktop', input: '03-sector-input-desktop', reveal: '04-reveal-desktop', revealAt: 0 } });
   check('gem answer scores Eleven Tenths', /Eleven Tenths/.test(deskTiers[0]), deskTiers[0]);
   check('popular answer typed in caps without accents scores Yellow', /Yellow Sector/.test(deskTiers[1]), deskTiers[1]);
   check('pass scores Into the Barriers', /Into the Barriers/.test(deskTiers[2]), deskTiers[2]);
@@ -159,7 +171,8 @@ try {
   const emojiRow = share.split('\n')[1] ?? '';
   check('share row starts with ✨ and has 7 tiers', emojiRow.startsWith('✨') && [...emojiRow].length === 7, emojiRow);
   check('share text has no answers by default', !share.includes(deskTiers[0]) && !/Denny|Hulme/.test(share));
-  await page.fill('#share-name', 'Nhat');
+  await page.fill('#share-name', 'Driver A');
+  await page.press('#share-name', 'Tab'); // change event saves the name
   const share2 = await page.locator('#share-text').innerText();
   await page.check('#share-answers');
   const share3 = await page.locator('#share-text').innerText();
@@ -199,14 +212,14 @@ try {
   await page.waitForSelector('[data-screen=friend]');
   await page.evaluate(() => document.fonts.ready);
   const intro = await page.locator('.friend-line').innerText();
-  check('friend intro reads "<name> — <lap> at <track> · Race them"', /^Nhat — \d:\d\d\.\d{3} at .+ · Race them$/.test(intro.replace(/\s+/g, ' ').trim()), intro);
+  check('friend intro reads "<name> — <lap> at <track> · Race them"', /^Driver A — \d:\d\d\.\d{3} at .+ · Race them$/.test(intro.replace(/\s+/g, ' ').trim()), intro);
   await shot(page, '10-friend-intro-mobile');
   await page.click('[data-act=race]');
   await playLap(page, (i, a) => (i === 1 ? 'pass' : { text: a[Math.min(a.length - 1, 2 + i)] }),
-    { shots: { preview: '11-sector-preview-mobile', input: '12-sector-input-mobile', reveal: '13-reveal-mobile', revealAt: 0 } });
+    { enterForNext: true, shots: { preview: '11-sector-preview-mobile', input: '12-sector-input-mobile', reveal: '13-reveal-mobile', revealAt: 0 } });
   const rows = await page.locator('table.tower tbody tr').count();
   check('timing tower shows both results', rows === 2, `${rows} rows`);
-  check('tower has the friend row', (await page.locator('table.tower').innerText()).includes('Nhat'));
+  check('tower has the friend row', (await page.locator('table.tower').innerText()).includes('Driver A'));
   await page.locator('table.tower').scrollIntoViewIfNeeded();
   await shot(page, '14-flag-mobile', { fullPage: true });
   await page.locator('table.tower').screenshot({ path: path.join(outDir, '15-tower-mobile.png') });
@@ -221,8 +234,8 @@ try {
   await page.goto(app('#night'));
   await page.waitForSelector('[data-screen=night-setup]');
   const names = page.locator('input.player-name');
-  await names.nth(0).fill('Ana');
-  await names.nth(1).fill('Ben');
+  await names.nth(0).fill('Driver B');
+  await names.nth(1).fill('Driver C');
   await page.check('input[name=lap][value=q3]');
   await page.check('#collisions');
   await shot(page, '17-night-setup');
@@ -236,13 +249,16 @@ try {
       await page.click('[data-act=ready]');
       await waitInput(page);
       const a = await answersFor(page);
-      if (s === 0) await submit(page, a[1]); // both give the same answer: collision
-      else if (s === 1) await submit(page, a[p === 0 ? 0 : a.length - 1]);
-      else if (p === 0) await page.click('.pass');
-      else await submit(page, a[3]);
+      let typed = '';
+      if (s === 0) typed = a[1]; // both give the same answer: collision
+      else if (s === 1) typed = a[p === 0 ? 0 : a.length - 1];
+      else if (p !== 0) typed = a[3];
+      if (typed) await submit(page, typed); else await page.click('.pass');
       if (p === 0) {
         await page.waitForSelector('[data-act=locked]');
-        check(`sector ${s + 1}: player 1's answer is hidden before the reveal`, !(await page.locator('.play-panel').innerText()).includes(a[1]) || s !== 0);
+        const visible = await page.locator('.play-panel').innerText();
+        const box = await page.inputValue('#answer');
+        check(`sector ${s + 1}: player 1's answer is hidden before the reveal`, box === '' && !/Sector|Barriers|\+\d/.test(visible) && (!typed || !visible.includes(typed)), box || visible.replace(/\s+/g, ' ').slice(0, 60));
         await page.click('[data-act=locked]');
       }
     }
@@ -264,9 +280,73 @@ try {
   check('race night played 3 sectors', sectorCount === 3);
   await page.waitForSelector('[data-screen=podium]');
   const nightShare = await page.locator('#share-text').innerText();
-  check('combined share text lists both players', nightShare.includes('Ana') && nightShare.includes('Ben'), nightShare.split('\n')[0]);
+  check('combined share text lists both players', nightShare.includes('Driver B') && nightShare.includes('Driver C'), nightShare.split('\n')[0]);
   check('podium tower shows 2 rows', await page.locator('table.tower tbody tr').count() === 2);
   await shot(page, '20-night-podium', { fullPage: true });
+
+  // ================= 3b. Fix round 1: rules and edge cases =================
+  page = desk.page;
+  // Own result link on the device that set it: shown, not saved as a friend.
+  await page.goto(app(`#r=${resultCode}`));
+  await page.waitForSelector('[data-screen=friend]');
+  check('own result link is recognised and not saved as a friend', /your own result link/.test(await page.locator('[data-screen=friend]').innerText())
+    && await page.evaluate(() => globalThis.__eleventenths.ctx.store.friends.list().length) === 0);
+  // Future dailies are blocked on every route.
+  const future = encodeResult({ challenge: 'd.2099-01-01', name: 'Driver B', tiers: [1, 1, 1, 1, 1, 1, 1] });
+  for (const hash of ['#d=2099-01-01', '#c=d.2099-01-01', `#r=${future}`]) {
+    await page.goto(app(hash));
+    await page.waitForSelector('[data-screen=message]');
+    check(`${hash.slice(0, 16)} future daily shows "Not out yet"`, (await page.locator('[data-screen=message] h1').innerText()) === 'Not out yet');
+  }
+  // A result whose sector count doesn't match its challenge is damaged.
+  await page.goto(app(`#r=${encodeResult({ challenge: `d.${today}`, name: 'Driver B', tiers: [1, 2, 3] })}`));
+  await page.waitForSelector('[data-screen=message]');
+  check('result with the wrong sector count shows the damaged-link message', (await page.locator('[data-screen=message] h1').innerText()) === 'That link looks damaged');
+  // Mute button keeps a fixed label; aria-pressed carries the state.
+  await page.goto(app('#'));
+  await page.waitForSelector('[data-screen=title]');
+  await page.click('#mute');
+  check('mute button: fixed label, aria-pressed toggles', await page.getAttribute('#mute', 'aria-label') === 'Mute sound' && await page.getAttribute('#mute', 'aria-pressed') === 'true');
+  await page.click('#mute');
+  // In-app reduced motion sets a class on <html>.
+  await page.goto(app('#settings'));
+  await page.waitForSelector('[data-screen=settings]');
+  await page.check('#set-motion');
+  check('reduced-motion setting toggles the html class', await page.evaluate(() => document.documentElement.classList.contains('reduced-motion')));
+  await page.uncheck('#set-motion');
+
+  // Leaving a daily mid-lap still uses it up.
+  const quit = await newPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  await quit.page.goto(app(`#d=${today}`));
+  await quit.page.waitForSelector('[data-act=lights]', { timeout: 15000 });
+  await quit.page.click('[data-act=lights]');
+  await quit.page.waitForSelector('#answer[data-mode=answer]', { timeout: 10000 });
+  await quit.page.goto(app('#')); // walk away after seeing sector 1
+  await quit.page.waitForSelector('[data-screen=title]');
+  const card = await quit.page.locator('.daily-card').innerText();
+  check('an abandoned daily is recorded with Barriers and said so on the title', /Lap set/.test(card) && /Left unfinished/.test(card), card.replace(/\s+/g, ' ').slice(0, 90));
+  await shot(quit.page, '23-title-abandoned-mobile');
+  await quit.page.evaluate((d) => { location.hash = `#d=${d}`; }, today);
+  await quit.page.waitForSelector('[data-screen=sector]', { timeout: 15000 });
+  check('replaying an abandoned daily is practice', await quit.page.locator('.lap-strip .badge').innerText() === 'Practice');
+
+  // Choosing today's daily for race night uses up the solo daily.
+  const nd = await newPage({ width: 1280, height: 800 });
+  await nd.page.goto(app('#night'));
+  await nd.page.waitForSelector('[data-screen=night-setup]');
+  check('race night labels the daily as using up the solo daily', /uses up/.test(await nd.page.locator('fieldset.choices').innerText()));
+  await nd.page.click('[data-act=start-night]');
+  await nd.page.waitForSelector('[data-screen=night]', { timeout: 15000 });
+  await nd.page.goto(app('#'));
+  await nd.page.waitForSelector('[data-screen=title]');
+  check('title says the daily was used in race night', /race night/i.test(await nd.page.locator('.daily-card').innerText()));
+
+  // #tower= shows codes without saving them.
+  const tw = await newPage({ width: 390, height: 844 });
+  await tw.page.goto(app(`#tower=${resultCode}`));
+  await tw.page.waitForSelector('[data-screen=tower]');
+  check('#tower= shows the pasted result', await tw.page.locator('table.tower tbody tr').count() === 1);
+  check('#tower= does not persist codes', await tw.page.evaluate(() => globalThis.__eleventenths.ctx.store.friends.list().length) === 0);
 
   // ================= 4. Damaged links and red flag =================
   page = phone.page;
