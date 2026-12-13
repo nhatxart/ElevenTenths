@@ -44,28 +44,53 @@ export async function ridersFromCategories(src, cats) {
   return [...titles].filter((t) => !NOT_PERSON.test(t)).map(toRider);
 }
 
-// Champions listed in the "By season" table (section 2) of a class champions list page.
-// Returns [{ year, title }]. Throws on network failure; callers fall back to the category.
-export async function champions(src, page, { from = 0, to = 9999 } = {}) {
-  const url = `https://en.wikipedia.org/w/api.php?action=parse&format=json&formatversion=2&redirects=1&origin=*&prop=text&section=2&page=${encodeURIComponent(page)}`;
-  const html = (await src.json(url))?.parse?.text ?? '';
+// Champions listed in the "By season" table of a class champions list page, read from the
+// section's raw wikitext (fast; the HTML parse of these pages is too slow for an 8 s fetch).
+// Returns [{ year, title }]. Throws if the table is missing or covers < 90% of the era's
+// seasons: this is the completeness source, so a failure must fail the candidate.
+const WT = 'https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1&origin=*&prop=revisions&rvprop=content&rvslots=main';
+
+function sortnameTitle(args) {
+  const pos = [], named = {};
+  for (const a of args.split('|')) {
+    const m = /^\s*(\w+)\s*=(.*)$/.exec(a);
+    if (m) named[m[1].toLowerCase()] = m[2].trim(); else pos.push(a.trim());
+  }
+  const name = `${pos[0] ?? ''} ${pos[1] ?? ''}`.trim();
+  if (pos[2]) return pos[2];
+  return named.dab ? `${name} (${named.dab})` : name;
+}
+
+export async function champions(src, page, { from = 1949, to = 9999 } = {}) {
+  let sec = '';
+  for (let n = 1; n <= 6 && !sec; n++) {
+    const r = await src.json(`${WT}&titles=${encodeURIComponent(page)}&rvsection=${n}`);
+    const w = r?.query?.pages?.[0]?.revisions?.[0]?.slots?.main?.content ?? '';
+    if (/^={2,4}\s*By season\s*={2,4}/i.test(w.trimStart())) sec = w;
+  }
+  if (!sec) throw new Error(`champions: no "By season" section in ${page}`);
   const out = [];
-  let year = null;
-  for (const row of html.split(/<tr[\s>]/).slice(1)) {
-    const y = /<t[hd][^>]*>\s*(?:<[^>]+>)*\s*((?:19|20)\d\d)\b/.exec(row);
-    if (y) year = Number(y[1]);
-    const m = /class="fn"><a href="\/wiki\/([^"#]+)"/.exec(row);
-    if (m && year && year >= from && year <= to) out.push({ year, title: src.wiki.titleFromUrl(m[1]) });
+  for (const row of sec.split(/\n\|-/)) {
+    const sn = /\{\{\s*sortname\s*\|([^}]*)\}\}/i.exec(row);
+    const y = /(?:^|\n)!(?!scope=col)[^\n]*?\b((?:19|20)\d\d)\b/.exec(row);
+    if (!sn || !y) continue;
+    const year = Number(y[1]);
+    if (year >= from && year <= to) out.push({ year, title: sortnameTitle(sn[1]) });
+  }
+  const last = Math.min(to, new Date().getFullYear());
+  const expected = Math.max(1, last - from + 1);
+  const covered = new Set(out.map((c) => c.year)).size;
+  if (!out.length || covered / expected < 0.9) {
+    throw new Error(`champions: ${page} covers ${covered}/${expected} seasons of ${from}-${to}`);
   }
   return out;
 }
 
-// Union of the (era-filtered) list-page champions and the category members.
+// Union of the (era-filtered) list-page champions and the category members. A failure of
+// the list page propagates: a category-only set would silently miss new champions.
 export async function championRiders(src, { page, cats, from, to }) {
   const titles = new Set();
-  try {
-    for (const c of await champions(src, page, { from, to })) titles.add(c.title);
-  } catch { /* fall back to the category alone */ }
+  for (const c of await champions(src, page, { from, to })) titles.add(c.title);
   for (const c of cats) for (const t of await src.wiki.categoryMembers(c, { depth: 0, limit: 600 })) titles.add(t);
   return [...titles].filter((t) => !NOT_PERSON.test(t)).map(toRider);
 }

@@ -2,9 +2,10 @@
 
 12 recipes (3 easy, 5 mid, 4 deep). All use English Wikipedia. Rider sets come from category membership via
 `src.wiki.categoryMembers(cat, {depth: 0})`; the class-champion recipes (premier, Moto2, 250cc, 125cc, Moto3) additionally
-union the "By season" table (section 2, `action=parse`) of the class champions list page, filtered by era, so the newest
-champion (e.g. Manuel Gonzalez, Moto2 2026) and categories' omissions (Locatelli 2000, Cromie McCandless 1951) are covered.
-If the parse call fails or times out (cold parses of these pages can take ~10 s) the recipe falls back to the category alone; the member title is the exact `wiki` title and the
+union the "By season" table of the class champions list page (raw wikitext via `prop=revisions&rvsection=N`, section found by
+its heading, rows read from `{{sortname}}` templates), filtered by era, so the newest champion (Manuel Gonzalez, Moto2 2026)
+and category omissions (Locatelli, 125cc 2000) are covered. If the list page cannot be read, or covers < 90% of the era's
+seasons, the recipe throws (candidate fails) rather than serving an incomplete set; the member title is the exact `wiki` title and the
 answer is the title minus any "(motorcyclist)" style parenthetical. Nicknames (e.g. "The Doctor",
 "Pecco", "Foggy", "Mike the Bike") are added as aliases in `_helpers.mjs`.
 
