@@ -17,6 +17,8 @@ export const EXTRA_ALIASES = {
   alfa: ['Alfa'], red_bull: ['Red Bull Racing'], ferrari: ['Scuderia Ferrari'], mercedes: ['Mercedes-Benz', 'Mercedes AMG'],
   force_india: ['Racing Point Force India'], rb: ['Racing Bulls', 'VCARB'], toro_rosso: ['Scuderia Toro Rosso'],
   alphatauri: ['Scuderia AlphaTauri'], williams: ['Williams Racing'], sauber: ['Alfa Romeo Sauber'],
+  // Short names for entrant-style Jolpica names ("Team Lotus" 1958-1994, "Embassy Hill" 1975...).
+  team_lotus: ['Lotus'], hill: ['Hill'], super_aguri: ['Aguri'], bmw_sauber: ['Sauber'],
 };
 
 const stripTeam = (n) => n.replace(/\s+F1(\s+Team)?$/i, '').trim();
@@ -46,7 +48,10 @@ export function buildAnswers(rows) {
   return out.map((grp) => {
     const names = grp.map((g) => g.name);
     const aliases = new Set(grp.flatMap((g) => [...nameAliases(g.name), ...(EXTRA_ALIASES[g.id] ?? [])]));
-    let answer = names[0];
+    // Display name: the shared prefix of every merged name ("Lotus-Climax" + "Lotus-BRM" -> "Lotus"),
+    // else the row whose constructorId has no hyphen (the team itself, "Team Lotus", rather than
+    // an engine-suffixed entry such as "Lotus-Borgward"), else the first row.
+    let answer = (grp.find((g) => !g.id?.includes('-')) ?? grp[0]).name;
     if (grp.length > 1) {
       const pre = nameAliases(names[0]).find((a) => names.every((n) => n.startsWith(a)));
       if (pre) answer = pre;

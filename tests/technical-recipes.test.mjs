@@ -126,6 +126,22 @@ test('constructor seasons: every listed year has at least 10 answers (fixture sn
   }
 });
 
+test('constructor seasons: short team names accepted, merged Lotus shown as the team (fixture snapshot)', async () => {
+  const at = async (id, year) => ({ answers: await byId(id).resolve({ year }, fixtureSrc()) });
+  const classic = 'tech-f1-constructor-season-classic';
+  const modern = 'tech-f1-constructor-season-modern';
+  for (const year of [1958, 1963, 1970, 1972, 1975, 1977, 1979]) assert.equal(creditedWiki(await at(classic, year), 'Lotus'), 'Team Lotus', `Lotus ${year}`);
+  for (const year of [1982, 1986, 1990, 1993]) assert.equal(creditedWiki(await at(modern, year), 'Lotus'), 'Team Lotus', `Lotus ${year}`);
+  assert.equal(creditedWiki(await at(classic, 1975), 'Hill'), 'Embassy Hill');
+  const y2008 = await at(modern, 2008);
+  assert.equal(creditedWiki(y2008, 'Aguri'), 'Super Aguri F1');
+  assert.equal(creditedWiki(y2008, 'Sauber'), 'BMW in Formula One');
+  const lotus63 = (await at(classic, 1963)).answers.find((a) => a.wiki === 'Team Lotus');
+  assert.equal(lotus63.answer, 'Team Lotus');
+  assert.ok(lotus63.aliases.includes('Lotus-Borgward') && lotus63.aliases.includes('Lotus'));
+  assert.equal((await at(classic, 1961)).answers.find((a) => a.wiki === 'Team Lotus').answer, 'Lotus');
+});
+
 test('constructor helpers: entities, aliases and merging by wiki page', () => {
   assert.equal(decodeEntities('Lotus-Pratt &amp; Whitney'), 'Lotus-Pratt & Whitney');
   assert.ok(nameAliases('Haas F1 Team').includes('Haas'));
