@@ -13,7 +13,7 @@ export default {
   async resolve(p, src) {
     const [flags, sessions, meetings] = await Promise.all([
       src.openf1('race_control', { flag: 'RED' }),
-      src.openf1('sessions'),
+      src.openf1('sessions', { session_type: 'Race' }),
       src.openf1('meetings'),
     ]);
     const flagged = new Set(flags.map((r) => r.session_key));
@@ -26,7 +26,7 @@ export default {
       const short = name.replace(/ Grand Prix$/, '');
       out.push({
         answer: `${year} ${name}`,
-        aliases: [name, `${name} ${year}`, `${short} GP`, `${year} ${short} GP`, `${short} ${year}`],
+        aliases: [...(short === 'São Paulo' ? ['Brazilian Grand Prix', 'Brazilian GP'] : []), name, `${name} ${year}`, `${short} GP`, `${year} ${short} GP`, `${short} ${year}`],
         wiki: `${year} ${name}`,
       });
     }

@@ -2,7 +2,7 @@
 // street) in a country, with an English Wikipedia article, minus anything also classed as a
 // stadium, plus the Jolpica F1 circuits of that country (catches e.g. Donington Park, which is
 // missing from the Wikidata class). Two calls in parallel. Counts verified live 2026-12-11:
-// UK ~58 (Snaefell Mountain Course and Tandragee 100 removed), Australia ~60, Canada ~56, Brazil ~25, France ~25, Italy ~22, Germany ~22, Japan ~21,
+// UK ~51 (Snaefell Mountain Course and Tandragee 100 removed), Australia ~60, Canada ~56, Brazil ~25, France ~25, Italy ~22, Germany ~22, Japan ~21,
 // Spain ~20, Sweden ~17, Mexico ~13, USA ~350. Items with only a `mul` label (e.g. Thruxton Circuit) are
 // kept by using the Wikipedia article title.
 import { circuitRows } from './_helpers.mjs';
