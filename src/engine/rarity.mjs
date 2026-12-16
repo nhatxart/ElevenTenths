@@ -54,8 +54,11 @@ function tieKey(answer) {
  * never the gem). Within that group the lowest tieKey wins, so a tie is broken stably and
  * not alphabetically. Answers with a wiki page are preferred: if none in the lowest group
  * has one, the lowest group among answers that do is used, else any answer.
+ * Answers marked `sharedPage` (their wiki page is another answer's) count like answers
+ * with no wiki page. `skipGem` (a Set of input objects) are never the gem: the caller
+ * uses it to try the next-lowest answer when the gem has no usable fact.
  */
-export function assignTiers(raw) {
+export function assignTiers(raw, { skipGem } = {}) {
   if (!raw.length) return [];
   const tierOf = new Map(); // input object -> tier id
   const ranked = raw
@@ -63,7 +66,7 @@ export function assignTiers(raw) {
     .sort((a, b) => b.popularity - a.popularity || tieKey(a.answer) - tieKey(b.answer)
       || String(a.answer).localeCompare(String(b.answer), 'en'));
   const n = ranked.length;
-  const eligible = raw.filter((r) => r.wiki || isNum(r.popularity)).length;
+  const eligible = raw.filter((r) => (r.wiki && !r.sharedPage) || isNum(r.popularity)).length;
   const positive = ranked.filter((r) => r.popularity > 0).length;
   if (!positive || positive < MIN_RANKED_SHARE * eligible - 1e-9) {
     throw new RangeError(`could rank only ${positive} of ${eligible} answers by popularity`);
@@ -82,10 +85,10 @@ export function assignTiers(raw) {
     return pool.filter((r) => r.popularity === low)
       .reduce((best, r) => (tieKey(r.answer) < tieKey(best.answer) ? r : best));
   };
-  const pos = ranked.filter((r) => r.popularity > 0);
+  const pos = ranked.filter((r) => r.popularity > 0 && !skipGem?.has(r));
   const eleven = pickGem(pos.filter((r) => r.wiki)) ?? pickGem(pos);
   for (const r of oversteerIds(ranked, eleven)) tierOf.set(r, 'oversteer');
-  tierOf.set(eleven, 'eleven');
+  if (eleven) tierOf.set(eleven, 'eleven');
 
   return raw.map((r) => {
     const tier = tierOf.get(r) ?? 'purple';

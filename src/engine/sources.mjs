@@ -254,11 +254,14 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
   // re-requested with those params until complete. A title whose page is missing, or
   // still has no `pageviews` after continuation, is left out of the map (no silent 0).
   // A page the API reports with only null/zero days maps to 0.
+  // The returned map also carries `resolved`: input title -> page title after
+  // normalisation and redirects, so callers can tell when two titles share one page.
   // If a call fails, the map gathered so far is returned (the caller's coverage gate
   // decides), and no further calls are made. `signal` is checked before every call:
   // once it aborts, pageviews rejects without calling again.
   async function pageviews(titles, { signal } = {}) {
     const out = new Map();
+    out.resolved = new Map();
     const check = () => { if (signal?.aborted) throw new Error('cancelled'); };
     for (const batch of chunk([...titles], PV_BATCH)) {
       const base = `${WIKI}?action=query&prop=pageviews&pvipdays=30&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
@@ -293,6 +296,7 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
       const find = resolver(query);
       for (const t of batch) {
         const p = find(t);
+        if (p?.title) out.resolved.set(t, p.title);
         if (p && views.has(p.title)) out.set(t, views.get(p.title));
       }
       if (failed) break;
@@ -300,12 +304,22 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
     return out;
   }
 
+  // First-sentence intro extract per title ('' when missing). The map also carries
+  // `resolved` (input title -> page title after normalisation and redirects) and
+  // `disambiguation` (the input titles whose page is a disambiguation page).
   async function summaries(titles) {
     const out = new Map();
+    out.resolved = new Map();
+    out.disambiguation = new Set();
     for (const batch of chunk([...titles], 20)) {
-      const u = `${WIKI}?action=query&prop=extracts&exintro=1&explaintext=1&exsentences=1&exlimit=max&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
+      const u = `${WIKI}?action=query&prop=extracts%7Cpageprops&ppprop=disambiguation&exintro=1&explaintext=1&exsentences=1&exlimit=max&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
       const find = resolver((await json(u))?.query);
-      for (const t of batch) out.set(t, find(t)?.extract?.trim?.() ?? '');
+      for (const t of batch) {
+        const p = find(t);
+        out.set(t, p?.extract?.trim?.() ?? '');
+        if (p?.title) out.resolved.set(t, p.title);
+        if (p?.pageprops && 'disambiguation' in p.pageprops) out.disambiguation.add(t);
+      }
     }
     return out;
   }

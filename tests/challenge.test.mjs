@@ -4,7 +4,8 @@ import {
   challengeFor, planRounds, resolveChallenge, resolveSlots, resolveCandidate, RedFlagError,
   lapTime, formatLap, shareText, encodeChallenge, TRACKS, GROUPS, TIERS, RECIPES, judge,
 } from '../src/engine/index.mjs';
-import { recentDailyRecipes } from '../src/engine/challenge.mjs';
+import { recentDailyRecipes, firstSentence, factOk } from '../src/engine/challenge.mjs';
+import { assignTiers } from '../src/engine/rarity.mjs';
 
 // ---------- fakes ----------
 const DIFFS = ['easy', 'mid', 'deep'];
@@ -39,7 +40,7 @@ function fakeSrc({ views, failPageviews = false, failSummaries = false } = {}) {
       async summaries(titles) {
         calls.summaries.push([...titles]);
         if (failSummaries) throw new Error('summaries down');
-        return new Map([...titles].map((t) => [t, `${t} is a thing. It is great.`]));
+        return new Map([...titles].map((t) => [t, `${t} is a racing driver from the old days. It is great.`]));
       },
     },
   };
@@ -381,8 +382,11 @@ test('pipeline: pageviews fill popularity, recipe popularity kept, tiers and gem
   assert.equal(out.answers[1].popularity, 999);
   assert.equal(out.answers[1].tier, 'yellow');
   assert.ok(out.answers.every((a) => TIERS.some((t) => t.id === a.tier) && typeof a.points === 'number'));
-  assert.deepEqual(out.gem, { answer: 'Ans Number0', fact: 'Ans 0 is a thing.' });
-  assert.deepEqual(src.calls.summaries, [['Ans 0']]);
+  assert.deepEqual(out.gem, { answer: 'Ans Number0', fact: 'Ans 0 is a racing driver from the old days.' });
+  // One summaries call for the gem and its two fallbacks (next-lowest answers).
+  assert.equal(src.calls.summaries.length, 1);
+  assert.equal(src.calls.summaries[0][0], 'Ans 0');
+  assert.equal(src.calls.summaries[0].length, 3);
 });
 
 test('pipeline: answers without wiki or popularity stay unranked (purple)', async () => {
@@ -502,8 +506,8 @@ test('pipeline: gem fact drops pronunciation guides but keeps dates', async () =
   src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Jochen Richard Mass (German pronunciation: [ˈjɔxn̩ maːs]; 30 September 1946 – 4 May 2025) was a German racing driver. More text.']));
   const out = await resolveCandidate(one(answers(10)), src);
   assert.equal(out.gem.fact, 'Jochen Richard Mass (30 September 1946 – 4 May 2025) was a German racing driver.');
-  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Carlos Pace (Brazilian Portuguese pronunciation: [ʒoˈzɛ]) was a driver.']));
-  assert.equal((await resolveCandidate(one(answers(10)), src)).gem.fact, 'Carlos Pace was a driver.');
+  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Carlos Pace (Brazilian Portuguese pronunciation: [ʒoˈzɛ]) was a Brazilian Formula One driver from São Paulo.']));
+  assert.equal((await resolveCandidate(one(answers(10)), src)).gem.fact, 'Carlos Pace was a Brazilian Formula One driver from São Paulo.');
 });
 
 // ---------- hardening ----------
@@ -516,22 +520,18 @@ test('challengeFor(null/undefined) returns null', () => {
 
 test('IPA filter is case-sensitive: "participant" text survives', async () => {
   const src = fakeSrc();
-  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Al Smith (participant; IPA: [x]; 1950 – 2000) was a driver.']));
+  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'Al Smith (participant; IPA: [x]; 1950 – 2000) was an American racing driver.']));
   const out = await resolveCandidate(one(answers(10)), src);
-  assert.equal(out.gem.fact, 'Al Smith (participant; 1950 – 2000) was a driver.');
+  assert.equal(out.gem.fact, 'Al Smith (participant; 1950 – 2000) was an American racing driver.');
 });
 
-test('firstSentence does not split after initials or common abbreviations', async () => {
-  const src = fakeSrc();
-  const fact = async (text) => {
-    src.wiki.summaries = async (t) => new Map(t.map((x) => [x, text]));
-    return (await resolveCandidate(one(answers(10)), src)).gem.fact;
-  };
-  assert.equal(await fact('He won the U.S. Grand Prix. More.'), 'He won the U.S. Grand Prix.');
-  assert.equal(await fact('J. Smith was a driver. More.'), 'J. Smith was a driver.');
-  assert.equal(await fact('Dan Gurney Jr. Racing was a team. More.'), 'Dan Gurney Jr. Racing was a team.');
-  assert.equal(await fact('He raced at Mt. Fuji vs. Suzuka in No. 5 car. Next.'), 'He raced at Mt. Fuji vs. Suzuka in No. 5 car.');
-  assert.equal(await fact('Plain one. Two.'), 'Plain one.');
+test('firstSentence does not split after initials or common abbreviations', () => {
+  const fact = firstSentence;
+  assert.equal(fact('He won the U.S. Grand Prix. More.'), 'He won the U.S. Grand Prix.');
+  assert.equal(fact('J. Smith was a driver. More.'), 'J. Smith was a driver.');
+  assert.equal(fact('Dan Gurney Jr. Racing was a team. More.'), 'Dan Gurney Jr. Racing was a team.');
+  assert.equal(fact('He raced at Mt. Fuji vs. Suzuka in No. 5 car. Next.'), 'He raced at Mt. Fuji vs. Suzuka in No. 5 car.');
+  assert.equal(fact('Plain one. Two.'), 'Plain one.');
 });
 
 test('dedupe fills wiki, popularity and sitelinks from later duplicates', async () => {
@@ -607,10 +607,8 @@ test('ambiguous auto aliases are dropped; recipe aliases stay', async () => {
   assert.ok(o3.answers.find((x) => x.answer === 'Max Verstappen').aliases.includes('Verstappen'));
 });
 
-test('firstSentence trade-off: a sentence ending in a single capital is not split there', async () => {
-  const src = fakeSrc();
-  src.wiki.summaries = async (t) => new Map(t.map((x) => [x, 'It was Plan B. Then it ended. Done.']));
-  assert.equal((await resolveCandidate(one(answers(10)), src)).gem.fact, 'It was Plan B. Then it ended.');
+test('firstSentence trade-off: a sentence ending in a single capital is not split there', () => {
+  assert.equal(firstSentence('It was Plan B. Then it ended. Done.'), 'It was Plan B. Then it ended.');
 });
 
 test('shared MULTI-word auto aliases are dropped, symmetric with recipe aliases', async () => {
@@ -661,4 +659,108 @@ test('"X Sr" / "X Snr" reach a plain "X" unless the round also has "X Jr"', asyn
   assert.equal(judge(r, 'Dale Earnhardt Jr').ok, false);
   assert.notEqual(judge(r, 'Nelson Piquet Sr').answer?.answer, 'Nelson Piquet');
   assert.equal(judge(r, 'Nelson Piquet Jr').answer.answer, 'Nelson Piquet Jr.');
+});
+
+// ---------- gem fact quality ----------
+const factSrc = (facts, { resolved = {}, disambiguation = [] } = {}) => {
+  const src = fakeSrc();
+  src.wiki.summaries = async (titles) => {
+    src.calls.summaries.push([...titles]);
+    const m = new Map([...titles].map((t) => [t, facts[t] ?? '']));
+    m.resolved = new Map([...titles].map((t) => [t, resolved[t] ?? t]));
+    m.disambiguation = new Set(disambiguation);
+    return m;
+  };
+  return src;
+};
+
+test('factOk: a gem fact needs 8+ words and a motorsport word', () => {
+  assert.equal(factOk('Hans Rauch was a German Luftwaffe general during the Second World War.'), false);
+  assert.equal(factOk('Olson was a racing car constructor.'), false);
+  assert.equal(factOk('Illius Augustus Timmis was a British engineer who designed railway springs.'), false);
+  assert.equal(factOk('Hans Rauch may refer to several people in rallying and racing history:'), false);
+  assert.equal(factOk('Hans Rauch is an Austrian rally driver who competed in the European championship.'), true);
+  assert.equal(factOk('Gran Turismo 4 is a 2004 racing video game developed by Polyphony Digital.'), true);
+  assert.equal(factOk('The Michelin Pilot Sport is a tyre made for high performance road use.'), true);
+});
+
+test('gem fact: a namesake, short, redirected or disambiguation page falls to the next-lowest answer', async () => {
+  // answers(10): popularity 1000 - i, so Ans 9 is the gem, then Ans 8, then Ans 7.
+  const good = (t) => `${t} is an Austrian rally driver who raced in the European championship.`;
+  let src = factSrc({ 'Ans 9': 'Ans 9 was a German Luftwaffe general during the Second World War.', 'Ans 8': good('Ans 8') });
+  let out = await resolveCandidate(one(answers(10)), src);
+  assert.deepEqual(out.gem, { answer: 'Ans Number8', fact: good('Ans 8') });
+  assert.equal(out.answers.find((a) => a.answer === 'Ans Number8').tier, 'eleven');
+  assert.notEqual(out.answers.find((a) => a.answer === 'Ans Number9').tier, 'eleven');
+  assert.equal(out.answers.filter((a) => a.tier === 'eleven').length, 1);
+  assert.equal(src.calls.summaries.length, 1);
+
+  src = factSrc({ 'Ans 9': good('Ans 9'), 'Ans 8': good('Ans 8'), 'Ans 7': good('Ans 7') },
+    { resolved: { 'Ans 9': 'Reynard Motorsport' }, disambiguation: ['Ans 8'] });
+  out = await resolveCandidate(one(answers(10)), src);
+  assert.deepEqual(out.gem, { answer: 'Ans Number7', fact: good('Ans 7') });
+
+  // A redirect that only normalises the title (case, underscores) is the same page.
+  src = factSrc({ 'Ans 9': good('Ans 9') }, { resolved: { 'Ans 9': 'Ans 9' } });
+  out = await resolveCandidate(one(answers(10)), src);
+  assert.equal(out.gem.answer, 'Ans Number9');
+});
+
+test('gem fact: after three bad facts the lowest answer ships as gem without a fact', async () => {
+  const src = factSrc({ 'Ans 9': 'Olson was a racing car constructor.', 'Ans 8': 'A railway spring maker of some note in the north of England.' });
+  const out = await resolveCandidate(one(answers(10)), src);
+  assert.deepEqual(out.gem, { answer: 'Ans Number9' });
+  assert.equal(out.answers.find((a) => a.answer === 'Ans Number9').tier, 'eleven');
+  assert.deepEqual(src.calls.summaries, [['Ans 9', 'Ans 8', 'Ans 7']]);
+});
+
+test('assignTiers skipGem moves the gem to the next-lowest answer', () => {
+  const raw = Array.from({ length: 10 }, (_, i) => ({ answer: `A${i}`, wiki: `A${i}`, popularity: 100 - i }));
+  assert.equal(assignTiers(raw).find((a) => a.tier === 'eleven').answer, 'A9');
+  assert.equal(assignTiers(raw, { skipGem: new Set([raw[9]]) }).find((a) => a.tier === 'eleven').answer, 'A8');
+});
+
+// ---------- shared wiki pages ----------
+test('answers sharing one page: only the answer named after the page keeps the views', async () => {
+  const src = fakeSrc();
+  src.wiki.pageviews = async (titles) => {
+    const m = new Map([...titles].map((t) => [t, t === 'Bugatti Circuit' || t === 'Circuit_de_la_Sarthe' ? 90000 : 1000 - Number(/(\d+)$/.exec(t)?.[1] ?? 0)]));
+    m.resolved = new Map([...titles].map((t) => [t, t === 'Bugatti Circuit' ? 'Circuit de la Sarthe' : t.replace(/_/g, ' ')]));
+    return m;
+  };
+  const raw = [{ answer: 'Bugatti Circuit', wiki: 'Bugatti Circuit' }, { answer: 'Circuit de la Sarthe', wiki: 'Circuit_de_la_Sarthe' }, ...answers(8)];
+  const out = await resolveCandidate(one(raw), src);
+  const bug = out.answers.find((a) => a.answer === 'Bugatti Circuit');
+  const sar = out.answers.find((a) => a.answer === 'Circuit de la Sarthe');
+  assert.equal(sar.popularity, 90000);
+  assert.equal(sar.tier, 'yellow');
+  assert.equal('popularity' in bug, false);
+  assert.equal(bug.tier, 'purple');
+  assert.equal(bug.sharedPage, true);
+  assert.notEqual(out.gem.answer, 'Bugatti Circuit');
+});
+
+test('a shared-page answer does not count against coverage', () => {
+  // 10 answers, 2 of them lose their shared page: 8 of 8 eligible are ranked.
+  const raw = Array.from({ length: 8 }, (_, i) => ({ answer: `A${i}`, wiki: `A${i}`, popularity: 100 - i }));
+  raw.push({ answer: 'S1', wiki: 'S1', sharedPage: true }, { answer: 'S2', wiki: 'S2', sharedPage: true });
+  const out = assignTiers(raw);
+  assert.equal(out.find((a) => a.answer === 'S1').tier, 'purple');
+  // 7 of 7 eligible passes the 80% gate; counting the 3 shared answers (7 of 10) would not.
+  const raw2 = [...raw.slice(0, 7), { answer: 'S0', wiki: 'S0', sharedPage: true }, ...raw.slice(8)];
+  assert.doesNotThrow(() => assignTiers(raw2));
+  assert.throws(() => assignTiers(raw2.map(({ sharedPage, ...r }) => r)), RangeError);
+});
+
+test('two redirects to one page with neither named after it: the first keeps the views', async () => {
+  const src = fakeSrc();
+  src.wiki.pageviews = async (titles) => {
+    const m = new Map([...titles].map((t) => [t, /^GT/.test(t) ? 50000 : 1000 - Number(/(\d+)$/.exec(t)?.[1] ?? 0)]));
+    m.resolved = new Map([...titles].map((t) => [t, /^GT/.test(t) ? 'Gran Turismo (series)' : t]));
+    return m;
+  };
+  const raw = [{ answer: 'GT for Boys', wiki: 'GT for Boys' }, { answer: 'GT Kids', wiki: 'GT Kids' }, ...answers(8)];
+  const out = await resolveCandidate(one(raw), src);
+  assert.equal(out.answers.find((a) => a.answer === 'GT for Boys').popularity, 50000);
+  assert.equal(out.answers.find((a) => a.answer === 'GT Kids').tier, 'purple');
 });

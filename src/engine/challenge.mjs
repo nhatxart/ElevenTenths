@@ -238,7 +238,7 @@ const ABBREV = new Set(['jr', 'sr', 'st', 'mt', 'vs', 'no']);
 
 // Trade-off: a full stop after a single capital letter is treated as an initial ("J. Smith"),
 // so a sentence that genuinely ends in one ("... Plan B. Next ...") is not split there.
-function firstSentence(text) {
+export function firstSentence(text) {
   const t = cleanParens(String(text ?? '').replace(/\s+/g, ' ').trim()).trim();
   if (!t) return '';
   const re = /[.!?](?=\s+[A-Z0-9"“(]|$)/g;
@@ -305,6 +305,34 @@ function addAutoAliases(answers, surname = true) {
   });
 }
 
+// Wiki title as MediaWiki normalises it: spaces for underscores, first letter upper case.
+const titleKey = (t) => {
+  const x = String(t ?? '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  return x.charAt(0).toUpperCase() + x.slice(1);
+};
+
+// Answers whose wiki title resolves (after redirects) to the same page as another answer's.
+// Per page, the answer whose own title is that page keeps the views (the first such, else
+// the first answer); the others are returned and get no pageviews ("Bugatti Circuit" ->
+// "Circuit de la Sarthe" next to "Circuit de la Sarthe" itself).
+function sharedPageLosers(list, resolved) {
+  const losers = new Set();
+  if (!(resolved instanceof Map)) return losers;
+  const byPage = new Map();
+  for (const a of list) {
+    const page = resolved.get(a.wiki);
+    if (!page) continue;
+    const k = titleKey(page);
+    byPage.set(k, [...(byPage.get(k) ?? []), a]);
+  }
+  for (const [page, group] of byPage) {
+    if (group.length < 2) continue;
+    const keep = group.find((a) => titleKey(a.wiki) === page) ?? group[0];
+    for (const a of group) if (a !== keep) losers.add(a);
+  }
+  return losers;
+}
+
 // Popularity for tiering. Recipe-supplied popularity is kept as is (so a set may hold
 // recipe values next to the source chosen here). Every other answer gets 30-day
 // pageviews. If pageviews fail or leave fewer than MIN_RANKED_SHARE of the lookup-able
@@ -312,6 +340,9 @@ function addAutoAliases(answers, surname = true) {
 // still needs one, when they cover more answers: those answers then share one scale,
 // never pageviews for some and sitelinks for others. Answers with neither a wiki page nor
 // a popularity are left out of the coverage count (they stay purple).
+// On pageviews, an answer whose page is another answer's page (sharedPageLosers) gets no
+// popularity and is marked `sharedPage`: it is unranked (purple) and, like an answer with
+// no wiki page, left out of the coverage count.
 // On the sitelinks fallback popularity equals sitelinks, so the oversteer regression in
 // assignTiers has zero residuals and oversteer never fires: that is intended.
 // assignTiers throws if coverage is still too low.
@@ -325,23 +356,51 @@ async function addPopularity(answers, src) {
       views = new Map();
     }
   }
-  const fromViews = (a) => (a.wiki ? views.get(a.wiki) : undefined);
+  const losers = sharedPageLosers(withWiki, views?.resolved);
+  const fromViews = (a) => (a.wiki && !losers.has(a) ? views.get(a.wiki) : undefined);
   const fromLinks = (a) => a.sitelinks;
-  const eligible = answers.filter((a) => a.wiki || isNum(a.popularity)).length;
   const given = answers.filter((a) => isNum(a.popularity) && a.popularity > 0).length;
+  const eligible = (get) => answers.filter((a) => isNum(a.popularity) || (a.wiki && !(get === fromViews && losers.has(a)))).length;
   const covered = (get) => given + need.filter((a) => { const v = get(a); return isNum(v) && v > 0; }).length;
   let pick = fromViews;
-  if (covered(fromViews) < MIN_RANKED_SHARE * eligible && covered(fromLinks) > covered(fromViews)) pick = fromLinks;
+  if (covered(fromViews) < MIN_RANKED_SHARE * eligible(fromViews) && covered(fromLinks) > covered(fromViews)) pick = fromLinks;
   for (const a of need) {
     const v = pick(a);
     if (isNum(v)) a.popularity = v;
+    else if (pick === fromViews && losers.has(a)) a.sharedPage = true;
   }
   for (const a of answers) if (!isNum(a.popularity)) delete a.popularity;
 }
 
+// A gem fact must be about the answer as a motorsport subject: at least 8 words, with a
+// motorsport word in it ("Hans Rauch was a Luftwaffe general" is a namesake, "Timmis
+// designed railway springs" is not the racer).
+const FACT_MIN_WORDS = 8;
+const MOTORSPORT_RE = new RegExp(`\\b(?:${[
+  'rac(?:e|es|ed|er|ers|ing)', 'drivers?', 'co-drivers?', 'riders?', 'cars?', 'circuits?', 'championships?', 'champions?',
+  'teams?', 'motor\\w*', 'rall(?:y|ies|ye|ying)', 'grand prix', 'games?', 'simulators?', 'sim racing', 'engines?',
+  'tyres?', 'tires?', 'speedways?', 'raceways?', 'tracks?', 'karts?', 'karting', 'formula', 'constructors?',
+  'chassis', 'automobiles?', 'vehicles?', 'prototypes?', 'coupés?', 'coupes?', 'sedans?', 'saloons?', 'roadsters?',
+  'supercars?', 'hypercars?', 'sports ?cars?', 'endurance', 'indycar', 'nascar', 'le mans', 'f1', 'wrc', 'motogp',
+  'superbikes?', 'motocross', 'podiums?', 'pole position', 'laps?', 'hill ?climbs?', 'drag racing', 'autodromo', 'autódromo',
+].join('|')})\\b`, 'i');
+
+export function factOk(fact) {
+  const t = String(fact ?? '').trim();
+  return t.split(/\s+/).filter((w) => /\p{L}|\d/u.test(w)).length >= FACT_MIN_WORDS && MOTORSPORT_RE.test(t)
+    && !/\bmay (?:also )?refer to\b/i.test(t);
+}
+
+// Up to GEM_TRIES gem candidates: the gem assignTiers picks, then the next-lowest ones.
+const GEM_TRIES = 3;
+
 /**
  * Resolve one planned candidate into `{ answers, gem? }`, or throw.
  * Pipeline: resolve → dedupe → size check → aliases → popularity → tiers → gem fact.
+ * The gem's fact must come from the answer's own page (no disambiguation page, no
+ * redirect to another title) and pass factOk. If it does not, the next-lowest answer
+ * is tried as the gem (GEM_TRIES in all, one summaries call); if none has a good fact,
+ * the first gem ships without one.
  */
 export async function resolveCandidate({ recipe, params }, src, { signal } = {}) {
   const stop = () => { if (signal?.aborted) throw new Error('cancelled'); };
@@ -358,19 +417,38 @@ export async function resolveCandidate({ recipe, params }, src, { signal } = {})
   await addPopularity(answers, guarded);
   stop();
 
-  const tiered = assignTiers(answers);
-  const eleven = tiered.find((a) => a.tier === 'eleven');
-  let gem;
-  if (eleven) {
-    gem = { answer: eleven.answer };
-    if (eleven.wiki) {
-      try {
-        const fact = firstSentence((await guarded.wiki.summaries([eleven.wiki])).get(eleven.wiki));
-        if (fact) gem.fact = fact;
-      } catch { /* no fact */ }
-    }
+  // Gem candidates: each run of assignTiers with the earlier candidates excluded.
+  const tries = [];
+  const skip = new Set();
+  for (let i = 0; i < GEM_TRIES; i++) {
+    const tiered = assignTiers(answers, { skipGem: skip });
+    const k = tiered.findIndex((a) => a.tier === 'eleven');
+    if (k < 0) break;
+    tries.push(tiered);
+    if (!answers[k].wiki) break; // no page, no fact: nothing better to look up
+    skip.add(answers[k]);
   }
-  return gem ? { answers: tiered, gem } : { answers: tiered };
+  if (!tries.length) return { answers: assignTiers(answers) };
+  const gemOf = (tiered) => tiered.find((a) => a.tier === 'eleven');
+  const titles = [...new Set(tries.map(gemOf).map((g) => g.wiki).filter(Boolean))];
+  let pages = null;
+  if (titles.length) {
+    try { pages = await guarded.wiki.summaries(titles); } catch { /* no fact */ }
+  }
+  const factFor = (g) => {
+    if (!g.wiki || !(pages instanceof Map)) return '';
+    const page = pages.resolved instanceof Map ? pages.resolved.get(g.wiki) : undefined;
+    if (page && titleKey(page) !== titleKey(g.wiki)) return ''; // a redirect: another subject
+    if (pages.disambiguation instanceof Set && pages.disambiguation.has(g.wiki)) return '';
+    const fact = firstSentence(pages.get(g.wiki));
+    return factOk(fact) ? fact : '';
+  };
+  for (const tiered of tries) {
+    const g = gemOf(tiered);
+    const fact = factFor(g);
+    if (fact) return { answers: tiered, gem: { answer: g.answer, fact } };
+  }
+  return { answers: tries[0], gem: { answer: gemOf(tries[0]).answer } };
 }
 
 // Runs `fn(signal)` with a deadline. On timeout the signal aborts, so the abandoned

@@ -393,3 +393,34 @@ test('429 penalty applies to the already-queued waiter (concurrency 1)', async (
   assert.ok(starts.b[0] - starts.a[0] >= 70, `b started ${starts.b[0] - starts.a[0]}ms after a`);
   assert.ok(starts.c[0] - starts.a[0] >= 70);
 });
+
+test('pageviews and summaries expose resolved titles; summaries flag disambiguation pages', async () => {
+  const f = stub((url) => {
+    const u = new URL(url);
+    if (u.searchParams.get('prop') === 'pageviews') {
+      return resp({ query: {
+        redirects: [{ from: 'Bugatti Circuit', to: 'Circuit de la Sarthe' }],
+        pages: [{ title: 'Circuit de la Sarthe', pageviews: { a: 5 } }],
+      } });
+    }
+    assert.equal(u.searchParams.get('prop'), 'extracts|pageprops');
+    assert.equal(u.searchParams.get('ppprop'), 'disambiguation');
+    return resp({ query: {
+      normalized: [{ from: 'hans Rauch', to: 'Hans Rauch' }],
+      redirects: [{ from: 'Zytek 06S', to: 'Reynard Motorsport' }],
+      pages: [
+        { title: 'Reynard Motorsport', extract: 'Reynard was a constructor.' },
+        { title: 'Hans Rauch', extract: 'Hans Rauch may refer to:', pageprops: { disambiguation: '' } },
+      ],
+    } });
+  });
+  const s = makeSources({ fetch: f, env: 'node' });
+  const pv = await s.wiki.pageviews(['Bugatti Circuit', 'Circuit de la Sarthe']);
+  assert.equal(pv.resolved.get('Bugatti Circuit'), 'Circuit de la Sarthe');
+  assert.equal(pv.resolved.get('Circuit de la Sarthe'), 'Circuit de la Sarthe');
+  assert.equal(pv.get('Bugatti Circuit'), 5);
+  const sm = await s.wiki.summaries(['Zytek 06S', 'hans Rauch']);
+  assert.equal(sm.resolved.get('Zytek 06S'), 'Reynard Motorsport');
+  assert.equal(sm.resolved.get('hans Rauch'), 'Hans Rauch');
+  assert.deepEqual([...sm.disambiguation], ['hans Rauch']);
+});
