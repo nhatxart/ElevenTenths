@@ -137,7 +137,8 @@ function orderSlots(challenge, recipes, recent) {
       ...shuf(recipes.filter((r) => r.group !== group && allowed.has(r.group) && r.difficulty === difficulty), 'other'),
       ...shuf(recipes.filter((r) => r.group === group && r.difficulty !== difficulty), 'group'),
     ];
-    return { slot, difficulty, group, ordered: [...new Set(ordered)] };
+    const seen = new Set();
+    return { slot, difficulty, group, ordered: ordered.filter((r) => !seen.has(r.id) && seen.add(r.id)) };
   });
 }
 
