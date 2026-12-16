@@ -1,5 +1,10 @@
 import { toCircuit } from './_helpers.mjs';
 
+// Wikipedia's "Grand Prix motorcycle circuits" category also holds the Adelaide Street Circuit
+// (checked 2026-12-16), which never hosted a motorcycle GP: the Australian bike GP ran at Phillip
+// Island and Eastern Creek. The category also holds its own "List of ..." page.
+const NOT_BIKE_GP = /^(Adelaide Street Circuit|List of .*)$/;
+
 export default {
   id: 'motogp-gp-circuit',
   group: 'two-wheels',
@@ -10,6 +15,6 @@ export default {
   explain: () => "Members of Wikipedia's Grand Prix motorcycle circuits category.",
   async resolve(p, src) {
     const titles = await src.wiki.categoryMembers('Grand Prix motorcycle circuits', { depth: 0, limit: 300 });
-    return titles.map(toCircuit);
+    return titles.filter((t) => !NOT_BIKE_GP.test(t)).map(toCircuit);
   },
 };

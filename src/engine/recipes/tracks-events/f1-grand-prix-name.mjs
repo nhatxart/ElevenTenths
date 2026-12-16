@@ -9,6 +9,8 @@
 // cancelled races without a name list.
 // Verified live 2026-12-11: about 55 names.
 // Caveat: the "Detroit Grand Prix" article is a disambiguation page (gem fact is poor). The Indianapolis 500 is excluded (it does not end in "Grand Prix").
+import { gpAliases } from './_helpers.mjs';
+
 const LIST = 'https://en.wikipedia.org/w/api.php?action=parse&page=List_of_Formula_One_Grands_Prix&prop=links&format=json&formatversion=2&origin=*';
 export default {
   id: 'f1-grand-prix-name',
@@ -33,9 +35,6 @@ export default {
       if (l.ns === 0 && l.exists !== false && m && !/ in /.test(m[1])) names.add(m[1]);
     }
     for (const r of cur?.RaceTable?.Races ?? []) if (!/ in /.test(r.raceName)) names.add(r.raceName);
-    return [...names].map((name) => {
-      const short = name.replace(/ Grand Prix$/, '');
-      return { answer: name, aliases: [short, `${short} GP`], wiki: name };
-    });
+    return [...names].map((name) => ({ answer: name, aliases: gpAliases(name), wiki: name }));
   },
 };

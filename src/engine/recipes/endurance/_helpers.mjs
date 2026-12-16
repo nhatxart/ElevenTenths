@@ -75,9 +75,12 @@ ${cats.map(catBlock).join('\n')}
   return withBigPopularity(rowsToAnswers(src, await src.sparql(q), stripTitles));
 }
 
-// Country: citizenship (P27) or country for sport (P1532); P27 alone misses 5-10% of drivers.
+// Country: country for sport (P1532) when the driver has one, else citizenship (P27); P27 alone
+// misses 5-10% of drivers. P1532 wins because it is the racing licence: Jochen Rindt (P27
+// Germany, P1532 Austria) and Paul Frere (P27 Belgium and France, P1532 Belgium) were in the
+// German and French sets while both properties counted.
 export const countryValues = (c) =>
-  `VALUES ?country { ${c.qids.map((q) => `wd:${q}`).join(' ')} } ?item (wdt:P27|wdt:P1532) ?country.`;
+  `VALUES ?country { ${c.qids.map((q) => `wd:${q}`).join(' ')} } { ?item wdt:P1532 ?country. } UNION { ?item wdt:P27 ?country. FILTER NOT EXISTS { ?item wdt:P1532 [] } }`;
 export const pick = (names) => (rng) => COUNTRIES[rng.pick(names)];
 // Formula One driver: occupation P106, or a Formula 1 Fandom wiki page (P6262 "f1:...").
 // Wikidata's occupation alone misses Alonso, Kubica, de Vries, Hulkenberg and others.

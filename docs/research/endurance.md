@@ -30,4 +30,4 @@ Two-category intersections via `mwapi` timed out under load, so they are not use
 Not done: manufacturers/cars that won Le Mans (no usable Wikidata or category; the Wikipedia
 API was rate-limited when probing list-page parsing), Le Mans class winners, IMSA champions.
 
-Caveat kept: nationality uses P27 or P1532 and still misses a few percent of drivers. Navbox/redirect lookups fail the candidate loudly if the Wikipedia call fails (HTTP 429 happens under load).
+Caveat kept: nationality uses P1532 (country for sport) when present, else P27, and still misses a few percent of drivers. P1532 wins because it follows the racing licence (Rindt: P27 Germany, P1532 Austria). Navbox/redirect lookups fail the candidate loudly if the Wikipedia call fails (HTTP 429 happens under load).
