@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shortNames, addShortAliases, NOT_ARCADE, SIM_CATEGORY } from '../src/engine/recipes/sim-racing/_helpers.mjs';
+import { shortNames, addShortAliases, NOT_ARCADE, NOT_CANCELLED, SIM_CATEGORY, wp } from '../src/engine/recipes/sim-racing/_helpers.mjs';
 import { isSimStudio } from '../src/engine/recipes/sim-racing/studios.mjs';
 import RECIPES from '../src/engine/recipes/sim-racing/index.mjs';
 import { resolveCandidate } from '../src/engine/challenge.mjs';
@@ -93,7 +93,7 @@ const STUDIOS = [
   ['Q173941', 'Electronic Arts', 'Electronic Arts', 1, 15, 180],
   ['Q863618', 'Feral Interactive', 'Feral Interactive', 1, 3, 31],
 ];
-function studioSrc({ categoryFails = false } = {}) {
+function studioSrc({ categoryFails = false, partialCounts = false } = {}) {
   const queries = [];
   return {
     queries,
@@ -105,7 +105,7 @@ function studioSrc({ categoryFails = false } = {}) {
       if (q.includes('AS ?sims')) {
         return STUDIOS.map(([q2, t, l, sims]) => ({ dev: Q(q2), sl: lit('20'), sims: lit(String(sims)), ...(t ? { article: W(t) } : {}), ...(l ? { label: lit(l) } : {}) }));
       }
-      if (q.includes('AS ?all')) return STUDIOS.map(([q2, , , , racing, all]) => ({ dev: Q(q2), all: lit(String(all)), racing: lit(String(racing)) }));
+      if (q.includes('AS ?all')) return STUDIOS.slice(partialCounts ? 3 : 0).map(([q2, , , , racing, all]) => ({ dev: Q(q2), all: lit(String(all)), racing: lit(String(racing)) }));
       throw new Error(`unexpected query ${q.slice(0, 80)}`);
     },
     wiki: {
@@ -155,4 +155,36 @@ test('game-by-genre has at least 3 parameter choices (arcade is one of them)', (
   const rng = { pick: (xs) => xs[(s++) % xs.length] };
   for (let i = 0; i < 12; i++) seen.add(r.prompt(r.params(rng)));
   assert.ok(seen.size >= 3, [...seen].join(' / '));
+});
+
+test('wp encodes titles the way Wikidata stores sitelinks', () => {
+  assert.equal(wp("Hard Drivin'"), '<https://en.wikipedia.org/wiki/Hard_Drivin%27>');
+  assert.equal(wp('R4: Ridge Racer Type 4'), '<https://en.wikipedia.org/wiki/R4:_Ridge_Racer_Type_4>');
+  assert.equal(wp('Race – The Official WTCC Game'), '<https://en.wikipedia.org/wiki/Race_%E2%80%93_The_Official_WTCC_Game>');
+  assert.equal(wp('PlayStation_(console)'), '<https://en.wikipedia.org/wiki/PlayStation_(console)>');
+  assert.equal(wp('Warm Up!'), '<https://en.wikipedia.org/wiki/Warm_Up!>');
+  assert.equal(wp('Who? & Why#1'), '<https://en.wikipedia.org/wiki/Who%3F_%26_Why%231>');
+});
+
+test('generic leftovers are not studio short names; real shorthand is', () => {
+  for (const n of ['London Studio', 'Human Entertainment', 'Ocean Software', 'Evolution Studios', 'Rage Software', 'Vivid Games', 'Gaia Games', 'Juice Games']) {
+    assert.ok(!shortNames(n).some((x) => !/^[A-Z]{3,}$/.test(x)), `${n}: ${shortNames(n)}`);
+  }
+  assert.ok(shortNames('Milestone S.r.l.').includes('Milestone'));
+});
+
+test('cancelled games are filtered in the series and sim queries', async () => {
+  const queries = [];
+  const src = {
+    async sparql(q) { queries.push(q); return []; },
+    wiki: { titleFromUrl, async categoryMembers() { return ['Gran Turismo for Boys']; } },
+  };
+  await byId('sim-racing-game-in-series').resolve({ name: 'Gran Turismo', q: 'Q652928', titlePrefix: 'Gran Turismo' }, src);
+  await byId('sim-racing-game-sim-racing').resolve({}, src);
+  assert.ok(queries.length >= 3);
+  for (const q of queries) assert.ok(q.includes(NOT_CANCELLED()), q.slice(0, 80));
+});
+
+test('sim studios: a partial counts answer fails the candidate', async () => {
+  await assert.rejects(byId('sim-racing-studio-sim-racing').resolve({}, studioSrc({ partialCounts: true })), /no output counts/);
 });

@@ -46,7 +46,8 @@ export default {
   id: 'tech-vehicle-dynamics-concept',
   group: 'technical',
   series: 'Engineering',
-  difficulty: 'mid',
+  // deep (was mid): slip angle, caster, scrub radius, Ackermann... See the balance note in index.mjs.
+  difficulty: 'deep',
   surnameAliases: false,
   params: () => ({}),
   prompt: () => 'Name a car handling, steering-geometry or tyre-grip concept',

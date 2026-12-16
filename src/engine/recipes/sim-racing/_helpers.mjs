@@ -22,7 +22,10 @@ const NOISE = [
 ];
 export const isNoise = (title) => NOISE.some((re) => re.test(title));
 
-const NOT_RACING = `FILTER NOT EXISTS { ?item wdt:P136 wd:Q185029 } FILTER NOT EXISTS { ?item wdt:P136 wd:Q108924240 }`;
+// Cancelled or unreleased games (P31 cancelled/unreleased video game Q61475894, a subclass of
+// video game, or a subclass of it) are not answers: "Gran Turismo for Boys" was cancelled.
+export const NOT_CANCELLED = (v = '?item') => `FILTER NOT EXISTS { ${v} wdt:P31/wdt:P279* wd:Q61475894 }`;
+const NOT_RACING = `FILTER NOT EXISTS { ?item wdt:P136 wd:Q185029 } FILTER NOT EXISTS { ?item wdt:P136 wd:Q108924240 } ${NOT_CANCELLED()}`;
 
 // Arcade releases are not sims: a game on the arcade platform (Q192851) or with the arcade
 // racing genre (Q95124454) is kept out of every sim set (Hard Drivin', Race Drivin',
@@ -140,7 +143,12 @@ export function toAnswers(rows, src) {
   return out;
 }
 
-export const wp = (title) => `<https://en.wikipedia.org/wiki/${encodeURI(title.replace(/ /g, '_'))}>`;
+// English Wikipedia URL as Wikidata stores sitelinks (MediaWiki wfUrlencode: percent-encode
+// everything except ; @ $ ! * ( ) , / ~ :). encodeURI left ' & + = ? # raw, so a title such as
+// "Hard Drivin'" (stored as Hard_Drivin%27) silently matched nothing.
+export const wp = (title) => `<https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))
+  .replace(/'/g, '%27')
+  .replace(/%(3B|40|24|2C|2F|3A)/gi, (m) => decodeURIComponent(m))}>`;
 
 // ---------- short names ----------
 // Players type the short names of games and studios: "ISI", "GT7", "rF2", "Kunos", "R4".
@@ -154,7 +162,8 @@ export const wp = (title) => `<https://en.wikipedia.org/wiki/${encodeURI(title.r
 //   "Papyrus Design Group" -> "Papyrus").
 const LEGAL = /\s+(Design Group|Studios?|Simulazioni|Incorporated|Inc\.?|Entertainment|Games|Interactive|Software|Ltd\.?|Limited|GmbH|AG|S\.r\.l\.)$/i;
 // One-word leftovers that would be a generic word rather than a name.
-const NOT_A_NAME = new Set(['motorsport', 'motorsports', 'racing', 'sports', 'sport', 'game', 'games', 'image', 'turn', 'monster', 'digital', 'studio', 'ea']);
+const NOT_A_NAME = new Set(['motorsport', 'motorsports', 'racing', 'sports', 'sport', 'game', 'games', 'image', 'turn', 'monster', 'digital', 'studio', 'ea',
+  'london', 'human', 'ocean', 'evolution', 'rage', 'vivid', 'gaia', 'juice']);
 const NUM = /^(\d{1,2}|[IVX]{1,4})$/;
 
 const words = (s) => s.split(/[\s\-–—/]+/).filter((w) => /[A-Za-z]/.test(w));

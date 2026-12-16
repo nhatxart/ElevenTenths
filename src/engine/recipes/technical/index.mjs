@@ -16,8 +16,9 @@ export default [
   tyreType, suspensionTerm, f1EngineModel, constructorModern, constructorClassic,
 ];
 
-// Difficulty balance (beta fix wave): within the group, engineering recipes outnumber the
-// constructor and engine lists at every difficulty.
-//   easy: piston layout, safety device            vs F1 engine manufacturer
-//   mid:  braking, tyre type, vehicle dynamics    vs F1 constructors (modern), F1 engine model
-//   deep: suspension, aero device                 vs F1 constructors (classic)
+// Difficulty balance (beta fix wave, round 1): at every difficulty engineering recipes are at
+// least as many as the constructor and engine lists, without implausible tags (aero stays easy),
+// and the group keeps 4 easy / 4 mid / 3 deep.
+//   easy: aero device, piston layout, safety device   vs F1 engine manufacturer
+//   mid:  braking, tyre type                          vs F1 constructors (modern), F1 engine model
+//   deep: suspension, vehicle dynamics                vs F1 constructors (classic)

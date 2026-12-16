@@ -25,9 +25,7 @@ export default {
   id: 'tech-aero-device',
   group: 'technical',
   series: 'Engineering',
-  // deep (was easy): keeps engineering prompts ahead of the constructor/engine lists at every
-  // difficulty; the set is small (about 12 pages), so it plays hard anyway.
-  difficulty: 'deep',
+  difficulty: 'easy',
   surnameAliases: false,
   params: () => ({}),
   prompt: () => 'Name an aerodynamic device, feature or concept used on racing cars',

@@ -176,17 +176,28 @@ test('tyre type: motorsport tyres only, intermediates accepted (fixture snapshot
   assert.equal(creditedWiki(r, 'slick'), 'Racing slick');
 });
 
-test('piston layout: "rotary" (Wankel to most players) is not credited', async () => {
+test('piston layout: rotary (rotating-cylinder page) credited, wankel never', async () => {
   const r = await round('tech-piston-engine-layout');
-  assert.ok(!r.answers.some((a) => a.wiki === 'Rotary engine'));
-  for (const x of ['rotary', 'Rotary engine', 'wankel']) assert.equal(judge(r, x).ok, false, x);
+  assert.equal(creditedWiki(r, 'rotary'), 'Rotary engine');
+  assert.equal(creditedWiki(r, 'Rotary engine'), 'Rotary engine');
+  for (const x of ['wankel', 'Wankel engine', 'wankel rotary']) assert.equal(judge(r, x).ok, false, x);
+  // Even if the Wankel page joined a fetched category, it is denied.
+  const src = fixtureSrc();
+  const base = src.wiki.categoryMembers;
+  src.wiki.categoryMembers = async (cat) => [...(await base(cat)), 'Wankel engine'];
+  const answers = await byId('tech-piston-engine-layout').resolve({}, src);
+  assert.ok(!answers.some((a) => a.wiki === 'Wankel engine'));
 });
 
-test('difficulty balance: engineering recipes outnumber constructor/engine lists at every difficulty', () => {
+test('difficulty balance: group minimums hold and lists never outnumber engineering recipes', () => {
   const LISTS = new Set(['tech-f1-engine-manufacturer', 'tech-f1-engine-model', 'tech-f1-constructor-season-modern', 'tech-f1-constructor-season-classic']);
+  const MIN = { easy: 3, mid: 4, deep: 3 };
   for (const d of ['easy', 'mid', 'deep']) {
     const at = RECIPES.filter((r) => r.difficulty === d);
     const lists = at.filter((r) => LISTS.has(r.id)).length;
-    assert.ok(at.length - lists > lists, `${d}: ${at.length - lists} engineering vs ${lists} lists`);
+    assert.ok(at.length >= MIN[d], `${d}: ${at.length} recipes`);
+    assert.ok(at.length - lists >= lists, `${d}: ${at.length - lists} engineering vs ${lists} lists`);
   }
+  // Plausibility: newcomer-level prompts stay easy.
+  for (const id of ['tech-aero-device', 'tech-motorsport-safety-device', 'tech-piston-engine-layout']) assert.equal(byId(id).difficulty, 'easy', id);
 });

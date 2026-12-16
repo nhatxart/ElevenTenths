@@ -1,5 +1,5 @@
 // Studios (developers) of racing video games.
-import { addShortAliases, ARCADE_DENY, NOT_ARCADE, SIM_TAG, simCategoryItems, wp } from './_helpers.mjs';
+import { addShortAliases, ARCADE_DENY, NOT_ARCADE, NOT_CANCELLED, SIM_TAG, simCategoryItems, wp } from './_helpers.mjs';
 
 // Not studios: a person, and a slang-word article wrongly linked to a lighting maker.
 const NOT_STUDIOS = new Set(['Bill Gates', 'Hella', 'Hella (disambiguation)', 'Neil Konzen']);
@@ -43,34 +43,45 @@ export const MIN_SIMS = 3;
 export const RACING_SHARE = 0.5;
 export const isSimStudio = ({ sims, racing, all }) => sims >= MIN_SIMS || (all > 0 && racing / all >= RACING_SHARE);
 
+const MAX_DEVS = 150;
 const qid = (uri) => `wd:${uri.replace(/^.*\//, '')}`;
 
 async function simStudios(src) {
   // The sim game items, vetted (video game, not arcade) by each source, joined in JS: one
   // UNION query over the genre tag and a VALUES list times out on WDQS.
   const [tagged, named] = await Promise.all([
-    src.sparql(`SELECT DISTINCT ?item WHERE { ${SIM_TAG} ?item wdt:P31/wdt:P279* wd:Q7889 . ${NOT_ARCADE()}
+    src.sparql(`SELECT DISTINCT ?item WHERE { ${SIM_TAG} ?item wdt:P31/wdt:P279* wd:Q7889 . ${NOT_ARCADE()} ${NOT_CANCELLED()}
       FILTER NOT EXISTS { VALUES ?deny { ${ARCADE_DENY.map(wp).join(' ')} } ?deny schema:about ?item . } }`),
     simCategoryItems(src),
   ]);
   const items = [...new Set([...tagged.map((r) => r.item.value), ...named])];
   if (!items.length) return [];
-  const rows = await src.sparql(`SELECT ?dev ?article ?sl ?label (COUNT(DISTINCT ?item) AS ?sims) WHERE {
-    VALUES ?item { ${items.map(qid).join(' ')} }
+  // Developer rows and their output counts depend only on the item set: run both at once.
+  // The counts query is capped at MAX_DEVS rows (about 35 developers live); a capped result
+  // leaves developers without counts, which fails the candidate below.
+  const values = items.map(qid).join(' ');
+  const [rows, counts] = await Promise.all([
+    src.sparql(`SELECT ?dev ?article ?sl ?label (COUNT(DISTINCT ?item) AS ?sims) WHERE {
+    VALUES ?item { ${values} }
     ?item wdt:P178 ?dev .
     FILTER NOT EXISTS { ?dev wdt:P31 wd:Q5 }
     OPTIONAL { ?article schema:about ?dev ; schema:isPartOf <https://en.wikipedia.org/> . }
     ?dev wikibase:sitelinks ?sl . ${LABEL}
-  } GROUP BY ?dev ?article ?sl ?label`);
-  const devs = [...new Set(rows.map((r) => r.dev.value))];
-  if (!devs.length) return [];
-  const counts = await src.sparql(`SELECT ?dev (COUNT(DISTINCT ?g) AS ?all) (COUNT(DISTINCT ?r) AS ?racing) WHERE {
-    VALUES ?dev { ${devs.map(qid).join(' ')} }
-    ?g wdt:P178 ?dev ; wdt:P31/wdt:P279* wd:Q7889 .
+  } GROUP BY ?dev ?article ?sl ?label`),
+    src.sparql(`SELECT ?dev (COUNT(DISTINCT ?g) AS ?all) (COUNT(DISTINCT ?r) AS ?racing) WHERE {
+    VALUES ?item { ${values} }
+    ?item wdt:P178 ?dev .
+    ?g wdt:P178 ?dev .
+    ?g wdt:P31/wdt:P279* wd:Q7889 .
     OPTIONAL { ?g wdt:P136/wdt:P279* wd:Q860750 . BIND(?g AS ?r) }
-  } GROUP BY ?dev`);
+  } GROUP BY ?dev LIMIT ${MAX_DEVS}`),
+  ]);
   const stat = new Map(counts.map((c) => [c.dev.value, { all: Number(c.all.value), racing: Number(c.racing.value) }]));
-  const keep = rows.filter((r) => isSimStudio({ sims: Number(r.sims.value), ...(stat.get(r.dev.value) ?? { all: 0, racing: 0 }) }));
+  // Every developer has at least the sim game itself, so a missing count means a partial
+  // answer from WDQS: fail the candidate rather than judge studios on missing data.
+  const missing = rows.filter((r) => !stat.has(r.dev.value));
+  if (missing.length) throw new Error(`sim studios: no output counts for ${missing.length} developers`);
+  const keep = rows.filter((r) => isSimStudio({ sims: Number(r.sims.value), ...stat.get(r.dev.value) }));
   return addShortAliases(toStudios(keep, src).map(({ dev, ...a }) => a));
 }
 

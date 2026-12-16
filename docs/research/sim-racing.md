@@ -27,12 +27,21 @@ from Hell, non-racing Star Wars games); per-param excludes handle Wikidata error
 | sim-racing-studio-racing-games | mid | Name a studio that has developed a racing video game | about 419 | Codemasters / obscure studios | Every developer credited on a racing game, no floor; popularity from sitelinks |
 | sim-racing-studio-sim-racing | deep | Name a studio that has developed a sim racing video game | about 25 | Codemasters / Studio 397 | Developers (P178) of the sim game set above that are racing specialists: racing games at least half of their developed video games, or at least 3 sim racing games (MicroProse). Removes Sega, EA, EA Orlando, Konami, Feral, Namco, Atari Games. Studios with no English article (Reiza Studios, SimBin, Studio 397) are kept under their English label, without a wiki page |
 
+## Round 1 additions
+- Cancelled or unreleased games (P31 Q61475894 or a subclass) are excluded from every game query
+  and from the sim studio game set (Gran Turismo for Boys).
+- `wp` encodes titles as Wikidata stores sitelinks (', &, ?, # percent-encoded), so
+  apostrophe titles such as Hard Drivin' resolve.
+- Sim studios: the developer and count queries run in parallel; the count query is a flat
+  join capped at 150 rows, and a developer with no count fails the candidate. Live: 25
+  studios in 2.3-6.0 s with the category cached (previously 8-10 s).
+
 ## Short names (beta fix wave)
 Every game and studio set gets aliases from `addShortAliases`: English Wikidata alt labels
 (AMS2, ACC, Sega Rally) and names derived from the title by `shortNames`: initialism of an
 all-word name of 3+ words (ISI, RBR, LFS), "<Series> <n>" -> initials + n (GT7, GP4, RF2/rF2),
 a short code before a subtitle colon (R4), and the name without a legal suffix (Kunos, Papyrus,
-Reiza). A derived alias is dropped when another answer in the set has or derives the same text
+Reiza; not when the leftover is a generic word such as London, Human, Ocean, Evolution, Rage, Vivid, Gaia, Juice). A derived alias is dropped when another answer in the set has or derives the same text
 (NFS in a Need for Speed set), and bare generic alt labels ("Race") are dropped. Games whose
 titles clash once the parenthetical is dropped (Forza Motorsport 2005/2023) keep their full
 Wikipedia title. "SVG" (a beta probe) is Shane van Gisbergen in a Supercars prompt, not sim

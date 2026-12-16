@@ -13,10 +13,10 @@ the per-host throttle (`membersAll`), so none chains more than one sequential Wi
 | id | diff | prompt | source / filter | n | easy answer | gem (seen) | caveats |
 |---|---|---|---|---|---|---|---|
 | tech-f1-engine-manufacturer | easy | Name a manufacturer that has supplied engines to Formula One teams | Cat. "Formula One engine manufacturers" minus non-suppliers (Aston Martin, Cadillac, GM PU, BMW Sauber, Jaguar, Lancia, PURE, Acer Inc.), plus Matra page; short names (Asiatech, Bristol, Alta, Life, Hart) | 44 | Ferrari, Honda | Zakspeed | Audi has no page in this category; rebadges (Acer, Playlife, Petronas, TAG, Mugen) kept |
-| tech-piston-engine-layout | easy | Name a piston engine cylinder layout, such as a flat, V or straight arrangement | 3 cats: "Piston engine configurations", "V engines", "Engines by cylinder layout"; layout regex; generated aliases (V8, inline-4, flat six/boxer, parallel twin); Straight-twin/three added as extra pages (only in "Straight engines") | 48 | V8, flat-six | X24 engine | "Rotary engine" (rotating-cylinder page) denied so "rotary"/Wankel earns nothing; Wankel has no accepted page; bare "engine" rejected |
+| tech-piston-engine-layout | easy | Name a piston engine cylinder layout, such as a flat, V or straight arrangement | 3 cats: "Piston engine configurations", "V engines", "Engines by cylinder layout"; layout regex; generated aliases (V8, inline-4, flat six/boxer, parallel twin); Straight-twin/three added as extra pages (only in "Straight engines") | 49 | V8, flat-six | X24 engine | "Rotary engine" is the rotating-cylinder piston page and is kept; "Wankel engine" denied and no alias mentions Wankel, so "wankel" earns nothing; bare "engine" rejected |
 | tech-motorsport-safety-device | easy | Name a safety device, protective equipment item or track safety feature used in motorsport | Cats "Safety in auto racing" (deny-list: pace cars, 1955 Le Mans disaster, Safety in F1/NASCAR, Zero car), "Auto racing equipment", "Motorsport terminology", "Vehicle safety technologies" (safety title pattern) | 17 | Helmet, Halo | Tyre wall, Virtual safety car | Armco/guard rail, tecpro, aeroscreen, catch fence have no page in these cats |
-| tech-aero-device | deep | Name an aerodynamic device, feature or concept used on racing cars | Cats "Motorsport terminology", "Auto racing equipment", "Formula One", aero title pattern; aliases wing/blown diffuser/DRS, venturi/skirts on Ground effect | 12 | Wing (Spoiler page), DRS | Undertray | No racing-aero category exists; no splitter page in these cats; F-duct redirects to a car page so is not accepted; small set |
-| tech-vehicle-dynamics-concept | mid | Name a car handling, steering-geometry or tyre-grip concept | Cats "Vehicle dynamics", "Automotive steering technologies" (hardware deny-list), "Tires" (handling pattern) + Body roll page; Grip aliased to Road-holding | 32 | Oversteer, Camber | Wheelbase, Road-holding | Yaw, centre of gravity, ESC and LSD have no page in these cats; prompt is narrowed accordingly |
+| tech-aero-device | easy | Name an aerodynamic device, feature or concept used on racing cars | Cats "Motorsport terminology", "Auto racing equipment", "Formula One", aero title pattern; aliases wing/blown diffuser/DRS, venturi/skirts on Ground effect | 12 | Wing (Spoiler page), DRS | Undertray | No racing-aero category exists; no splitter page in these cats; F-duct redirects to a car page so is not accepted; small set |
+| tech-vehicle-dynamics-concept | deep | Name a car handling, steering-geometry or tyre-grip concept | Cats "Vehicle dynamics", "Automotive steering technologies" (hardware deny-list), "Tires" (handling pattern) + Body roll page; Grip aliased to Road-holding | 32 | Oversteer, Camber | Wheelbase, Road-holding | Yaw, centre of gravity, ESC and LSD have no page in these cats; prompt is narrowed accordingly |
 | tech-braking-term | mid | Name a car brake type, brake system, brake component or braking technique | Cats "Vehicle braking technologies" (deny-list: fluids, companies, trucks/air/exhaust brakes), "Brakes" (components), "Dynamic braking" (regenerative), "Driving techniques" (*braking), brake bias | 34 | Disc brake, ABS | Wheel cylinder | No carbon-ceramic page exists; caliper/rotor/master cylinder are aliases |
 | tech-tyre-type | mid | Name a type or construction of tyre used in motorsport (not a brand or compound) | Cat. "Tires", titles ending tire/tyre + racing slick; deny-list of companies, non-tyre pages and non-motorsport tyres (aircraft, bicycle, airless, balloon, paddle, tubular, tundra, whitewall, low rolling resistance) and the orange-oil compound; tire/tyre spelling aliases | 9 | Slick, Rain tyre | Snow tire | Intermediates are aliases of Rain tyre (Wikipedia redirects "Intermediate tyre" to its section); a thin set (9, floor 8): if a page leaves the category the candidate fails and the engine substitutes |
 | tech-f1-constructor-season-modern | mid | Name a constructor that entered the 2008 Formula One World Championship | Jolpica `{year}/constructors`, 18 sampled years 1982-2026 | 10-17 | Ferrari | Williams | 2-letter "RB" alias not generated. Wiki-title overrides for Toyota, Surtees, Lola (Jolpica pointed to disambiguation/wrong pages) |
@@ -29,15 +29,17 @@ terms, or data/telemetry terms (categories empty, split by country, or dominated
 Sandbox note: Wikipedia returns many 429s; when pageviews fail the tiers come back flat for that run.
 
 
-## Difficulty balance (beta fix wave, 2026-12-16)
-Engineering recipes outnumber the constructor and engine lists at every difficulty (counts per
-difficulty, engineering : lists).
+## Difficulty balance (beta fix wave, 2026-12-16; round 1)
+At every difficulty, engineering recipes are at least as many as the constructor and engine
+lists. Newcomer-level prompts (aero, safety, piston layout) stay easy, and the group keeps its
+minimums (3 easy, 4 mid, 3 deep). Counts are engineering : lists.
 
-| | before | after |
+| | original | after round 1 |
 |---|---|---|
-| easy | 3 : 1 (aero, safety, piston : engine manufacturer) | 2 : 1 (safety, piston : engine manufacturer) |
-| mid | 3 : 1 (braking, tyre, vehicle dynamics : constructors modern) | 3 : 2 (braking, tyre, vehicle dynamics : constructors modern, engine model) |
-| deep | 1 : 2 (suspension : constructors classic, engine model) | 2 : 1 (suspension, aero : constructors classic) |
+| easy | 3 : 1 (aero, safety, piston : engine manufacturer) | 3 : 1 (unchanged) |
+| mid | 3 : 1 (braking, tyre, vehicle dynamics : constructors modern) | 2 : 2 (braking, tyre : constructors modern, engine model) |
+| deep | 1 : 2 (suspension : constructors classic, engine model) | 2 : 1 (suspension, vehicle dynamics : constructors classic) |
 
-Retagged: tech-aero-device easy -> deep, tech-f1-engine-model deep -> mid. The group has 11
-recipes (7 engineering, 4 lists); the F1 constructor recipes stay in the technical group.
+Retagged: tech-f1-engine-model deep -> mid and tech-vehicle-dynamics-concept mid -> deep (slip
+angle, caster, scrub radius, Ackermann). With 11 recipes (7 engineering, 4 lists) and those
+minimums, a strict majority at every difficulty would need an implausible tag, so mid is a tie.

@@ -3,9 +3,10 @@ import { membersAll, toAnswers } from './_helpers.mjs';
 const NUM = { twin: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', twelve: '12', fourteen: '14', sixteen: '16' };
 // Only genuine layout/configuration pages (V, W, X, U, H, VR, flat, straight, radial, rotary...).
 export const LAYOUT = /^((V|W|X|U|H|VR)(\d+)?|V-twin|(Flat|Straight)(-[a-z]+)?|Slant-\d+|Radial|Rotary|Opposed-piston|Single-cylinder) engine$/;
-// "Rotary engine" is Wikipedia's rotating-cylinder (Gnome) page, but players read "rotary" as
-// the Wankel, which is not a piston engine; the page is denied so "rotary" earns nothing.
-export const EXCLUDE = new Set(['Hot vee turbocharged engine', 'Jenbacher J624', 'Inline engine (aeronautics)', 'Headless engine', 'Rotary engine']);
+// "Rotary engine" is Wikipedia's rotating-cylinder (Gnome) page: a genuine piston layout, kept.
+// The Wankel is not a piston engine: its page is not in these categories, the layout regex would
+// not admit it, and no alias here mentions it, so "wankel" earns nothing.
+export const EXCLUDE = new Set(['Hot vee turbocharged engine', 'Jenbacher J624', 'Inline engine (aeronautics)', 'Headless engine', 'Wankel engine']);
 // Layout pages that sit only in "Category:Straight engines", which is not fetched (3-call budget).
 // Without them "inline 3" fuzzy-matched Straight-four. Page titles only, not an answer key.
 export const EXTRA_PAGES = ['Straight-twin engine', 'Straight-three engine'];
@@ -46,7 +47,7 @@ export default {
   surnameAliases: false,
   params: () => ({}),
   prompt: () => 'Name a piston engine cylinder layout, such as a flat, V or straight arrangement',
-  explain: () => 'Layout pages (V, W, X, U, H, flat, straight, radial, single-cylinder...; not rotary/Wankel) from three Wikipedia engine-layout categories.',
+  explain: () => 'Layout pages (V, W, X, U, H, flat, straight, radial, rotary (rotating-cylinder, not Wankel), single-cylinder...) from three Wikipedia engine-layout categories.',
   async resolve(p, src) {
     // Three category calls only.
     const seen = new Set();
