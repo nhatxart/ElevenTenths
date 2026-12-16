@@ -71,6 +71,7 @@ async function simStudios(src) {
     src.sparql(`SELECT ?dev (COUNT(DISTINCT ?g) AS ?all) (COUNT(DISTINCT ?r) AS ?racing) WHERE {
     VALUES ?item { ${values} }
     ?item wdt:P178 ?dev .
+    FILTER NOT EXISTS { ?dev wdt:P31 wd:Q5 }
     ?g wdt:P178 ?dev .
     ?g wdt:P31/wdt:P279* wd:Q7889 .
     OPTIONAL { ?g wdt:P136/wdt:P279* wd:Q860750 . BIND(?g AS ?r) }
