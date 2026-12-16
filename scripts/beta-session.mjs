@@ -28,9 +28,12 @@ const load = () => ({ rounds: JSON.parse(fs.readFileSync(roundsFile, 'utf8')), s
 const save = (s) => fs.writeFileSync(stateFile, JSON.stringify(s, null, 2));
 const promptOf = (r, i, n) => ({ round: i + 1, of: n, series: r.series, difficulty: r.difficulty, prompt: r.prompt });
 
+// Up to 3 answers per tier, ordered most popular first (not source order,
+// which is often alphabetical and misleads testers about tiering).
 function sample(round) {
   const by = {};
-  for (const a of round.answers) (by[a.tier] ??= []).length < 3 && by[a.tier].push(a.answer);
+  const ranked = [...round.answers].sort((a, b) => (b.popularity ?? -1) - (a.popularity ?? -1));
+  for (const a of ranked) (by[a.tier] ??= []).length < 3 && by[a.tier].push(a.answer);
   return by;
 }
 
