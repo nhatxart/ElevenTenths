@@ -75,7 +75,7 @@ const PARTICLES = new Set(['de', 'da', 'di', 'do', 'dos', 'das', 'del', 'della',
 const NON_NAME = new Set([
   'sport', 'sports', 'studios', 'studio', 'digital', 'interactive', 'entertainment', 'software', 'simulazioni',
   'motors', 'automobiles', 'automobili', 'works', 'gt', 'gtr', 'rs', 'turismo', 'horizon', 'legends', 'online',
-  'manager', 'tour', 'evolution', 'ring', 'arena', 'prix', 'island', 'mountain', 'hill', 'lake', 'valley',
+  'manager', 'tour', 'evolution', 'ring', 'arena', 'prix', 'island', 'mountain', 'lake', 'valley',
   'red', 'bull', 'ferrari', 'porsche', 'mercedes', 'amg', 'audi', 'bmw', 'toyota', 'honda', 'nissan', 'ford',
 ]);
 const nameWord = (w) => NAME_WORD.test(w) && !GENERIC.has(normalize(w)) && !NON_NAME.has(normalize(w));
