@@ -2,7 +2,7 @@
 // membership, plus the "By season" tables of the class champion lists (so brand-new champions
 // are picked up even before the category is updated). Wikidata's motorcycle rider/season
 // modelling is too sparse to use (P1346 on seasons lists the top three, not the champion).
-import { nicknameAliases } from '../gt-touring/_helpers.mjs';
+import { nicknameAliases } from '../_shared/names.mjs';
 
 const NICKNAMES = {
   'Valentino Rossi': ['The Doctor', 'Doctor', 'Vale'],

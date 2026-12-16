@@ -1,5 +1,5 @@
 // Shared helpers for rally recipes.
-import { nicknameAliases } from '../gt-touring/_helpers.mjs';
+import { nicknameAliases } from '../_shared/names.mjs';
 //
 // Two sources are combined:
 // - Wikidata rally editions: instance of Q101246533 (rally edition), event via P3450
@@ -302,8 +302,9 @@ export function parseColumnItems(html, page, header, col, { min = 8, firstOnly =
       const cell = row[ci];
       if (!cell || cell.th || !cell.origin || BAD_CELL.test(cell.text)) continue;
       const html2 = cell.html.replace(/<img[^>]*>/g, '');
-      const links = [...html2.matchAll(/<a href="\/wiki\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/g)]
-        .map((m) => { try { return { title: decodeURIComponent(m[1]).replace(/_/g, ' '), text: stripTags(m[2]) }; } catch { return null; } })
+      // A section link ("Fiat_131#The_131_as_a_rally_car") is kept, marked `section`.
+      const links = [...html2.matchAll(/<a href="\/wiki\/([^"#?]+)(#[^"]*)?"[^>]*>([\s\S]*?)<\/a>/g)]
+        .map((m) => { try { return { title: decodeURIComponent(m[1]).replace(/_/g, ' '), text: stripTags(m[3]), ...(m[2] ? { section: true } : {}) }; } catch { return null; } })
         .filter((l) => l && l.text && !NAMESPACE.test(l.title));
       if (links.length) out.push(...(firstOnly ? links.slice(0, 1) : links));
       else if (cell.text && !BAD_TEXT.test(cell.text.replace(/\d/g, ''))) out.push({ text: cell.text });

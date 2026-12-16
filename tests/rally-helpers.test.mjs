@@ -178,3 +178,34 @@ test('Group B road-car members show their Group B name', async () => {
   assert.ok(p.aliases.includes('Peugeot 205') && !p.aliases.includes('Peugeot 205 T16'));
   assert.deepEqual(out.map((a) => a.answer), ['Peugeot 205 T16', 'Lancia Delta S4', 'MG Metro 6R4']);
 });
+
+test('WRC title cars: first car per season drops only the 1984 S1; one answer per car family', async () => {
+  const { default: r } = await import('../src/engine/recipes/rally/rally-wrc-title-car.mjs');
+  const a = (t, text = t, frag = '') => `<a href="/wiki/${t.replace(/ /g, '_')}${frag}">${text}</a>`;
+  const seasons = [
+    [1977, a('Lancia Stratos HF')],
+    [1978, a('Fiat 131', 'Fiat 131 Abarth', '#The_131_as_a_rally_car')],
+    [1983, `${a('Audi Quattro A1')}<br>${a('Audi Quattro A2')}`],
+    [1984, `${a('Audi Quattro A2')}<br>${a('Audi Sport Quattro S1')}`],
+    [1987, a('Lancia Delta HF 4WD')],
+    [1988, `${a('Lancia Delta HF 4WD')}<br>${a('Lancia Delta HF Integrale')}`],
+    [1989, `${a('Lancia Delta HF Integrale')}<br>${a('Lancia Delta Group A', 'Lancia Delta HF Integrale 16V')}`],
+    [1991, a('Lancia Delta Group A', 'Lancia Delta HF Integrale 16V')],
+    [1990, a('Toyota Celica GT-Four ST165')],
+    [1992, a('Toyota Celica GT-Four', 'Toyota Celica Turbo 4WD ST185')],
+  ];
+  // 40 more filler seasons so the min-row check passes.
+  for (let y = 1993; y < 2033; y++) seasons.push([y, a(`Car ${y}x`)]);
+  const table = `<table><tr><th>Championship for drivers Season</th><th>Driver</th><th>Car</th></tr>${seasons.map(([y, c]) => `<tr><td>${y}</td><td>D</td><td>${c}</td></tr>`).join('')}</table>`;
+  const out = await r.resolve({}, { json: async () => ({ parse: { text: table } }) });
+  const names = out.map((x) => x.answer).filter((n) => !/^Car /.test(n));
+  assert.ok(names.includes('Lancia Stratos HF'), '1977 Stratos');
+  assert.ok(names.includes('Fiat 131 Abarth'), 'section link keeps the cell name');
+  assert.ok(!out.some((x) => x.wiki === 'Audi Sport Quattro S1' || x.aliases.includes('Audi Sport Quattro S1')), 'S1 dropped');
+  assert.deepEqual(names, ['Lancia Stratos HF', 'Fiat 131 Abarth', 'Audi Quattro A1', 'Lancia Delta HF 4WD',
+    'Lancia Delta HF Integrale', 'Toyota Celica GT-Four ST165', 'Toyota Celica GT-Four']);
+  const integrale = out.filter((x) => [x.answer, ...x.aliases].includes('Lancia Delta Integrale'));
+  assert.equal(integrale.length, 1, 'the Integrale family is one answer');
+  assert.ok(integrale[0].aliases.includes('Lancia Delta HF Integrale 16V'));
+  assert.ok(out.find((x) => x.answer === 'Audi Quattro A1').aliases.includes('Audi Quattro A2'));
+});

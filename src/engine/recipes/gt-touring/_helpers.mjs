@@ -2,6 +2,8 @@
 // through the MediaWiki API (action=parse). Tables are located by their header
 // text rather than by index, so page edits that add or move tables do not break
 // a recipe. Only links to English Wikipedia articles are used as answers.
+import { nicknameAliases } from '../_shared/names.mjs';
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Parsed tables are cached per sources object (so tests with fake sources never
@@ -76,23 +78,6 @@ export function ascii(s) {
   return s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
 
-// Given-name normalisation map (not answers): every form in a group is the same name.
-// Shared with the rally, endurance and two-wheels helpers.
-const NICKNAME_GROUPS = [
-  ['Peter', 'Pete'], ['James', 'Jim', 'Jimmy'], ['Robert', 'Bob', 'Bobby'], ['William', 'Bill', 'Billy'],
-  ['Michael', 'Mike'], ['Anthony', 'Tony'], ['Richard', 'Dick'], ['Joseph', 'Joe'],
-];
-const NICKNAMES = new Map(NICKNAME_GROUPS.flatMap((g) => g.map((n) => [n, g.filter((x) => x !== n)])));
-
-/** "Peter Geoghegan" -> ["Pete Geoghegan"]: the same person under the other forms of the
- *  first name. Only for person-like names (2-4 words, no digits). */
-export function nicknameAliases(name) {
-  const toks = String(name).replace(/\s*\([^)]*\)\s*$/, '').trim().split(/\s+/);
-  if (toks.length < 2 || toks.length > 4 || /\d/.test(name)) return [];
-  const rest = toks.slice(1).join(' ');
-  return (NICKNAMES.get(toks[0]) ?? []).map((n) => `${n} ${rest}`);
-}
-
 // Convert [{title}] to RawAnswers, deduped by title.
 export function toAnswers(links, { name = baseName, useText = false } = {}) {
   const seen = new Set();
@@ -108,12 +93,15 @@ export function toAnswers(links, { name = baseName, useText = false } = {}) {
   return out;
 }
 
-// GT3 model names: players drop the trailing "Evo"/"Evo II"/"GT3"/"GT3 R" and often the
-// make ("Audi R8 LMS GT3" -> "Audi R8 LMS", "R8 LMS"; "Mercedes-AMG GT3 Evo" ->
-// "Mercedes-AMG GT3", "AMG GT3"). An alias that another answer also claims, or that is
-// another answer's name, is not added.
+// GT3 model names: players drop the trailing "Evo"/"Evo II"/"GT3"/"GT3 R" ("Audi R8 LMS GT3"
+// -> "Audi R8 LMS"; "Mercedes-AMG GT3 Evo" -> "Mercedes-AMG GT3", "AMG GT3"). Every alias
+// keeps the make (or the sub-brand of a hyphenated make: "AMG"); a name without the make is
+// only kept when it is one model code of 3+ characters with a digit and a letter ("RS3"),
+// never a common word ("Continental", "Lancer") or a 2-character code ("M6"). An alias that
+// another answer also claims, or that is another answer's name, is not added.
 const GT3_TAIL = /\s+(evo(?:\s*(?:ii|2))?|gt3(?:\s+r)?)$/i;
-const GENERIC_MODEL = /^(gt3|gt|evo|ii|2|r|lms|amg|gt3r)$/i;
+const GENERIC_MODEL = /^(gt3|gt3r|gt|gtr|evo|lms)$/i;
+const MODEL_CODE = (t) => t.length >= 3 && /\d/.test(t) && /\p{L}/u.test(t) && !GENERIC_MODEL.test(t.replace(/-/g, ''));
 export function gt3Candidates(name) {
   const base = baseName(name);
   const forms = [base];
@@ -126,14 +114,11 @@ export function gt3Candidates(name) {
   const out = new Set(forms.slice(1));
   for (const x of forms) {
     const toks = x.split(/\s+/);
-    if (/-/.test(toks[0])) {
-      // "Mercedes-AMG GT3" -> "AMG GT3"
-      const sub = [toks[0].split('-').slice(1).join('-'), ...toks.slice(1)].join(' ');
-      if (sub.split(/\s+/).length >= 2) out.add(sub);
+    if (/-/.test(toks[0]) && toks.length >= 2) {
+      // "Mercedes-AMG GT3" -> "AMG GT3": the sub-brand stands for the make
+      out.add([toks[0].split('-').slice(1).join('-'), ...toks.slice(1)].join(' '));
     }
-    // Without the make: needs a distinctive token ("R8 LMS", not "GT3 Evo") and not digits only.
-    const rest = toks.slice(1);
-    if (rest.length && rest.some((t) => !GENERIC_MODEL.test(t)) && !/^[\d\s]+$/.test(rest.join(' '))) out.add(rest.join(' '));
+    if (toks.length === 2 && MODEL_CODE(toks[1])) out.add(toks[1]);
   }
   out.delete(base);
   return [...out];

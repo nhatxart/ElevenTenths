@@ -3,7 +3,7 @@
 // the MWAPI "Generator" service, which lets one SPARQL call combine
 // "is in Category:X" with Wikidata attributes (nationality, occupation, ...).
 
-import { nicknameAliases } from '../gt-touring/_helpers.mjs';
+import { nicknameAliases } from '../_shared/names.mjs';
 
 const ENWIKI = '<https://en.wikipedia.org/>';
 
