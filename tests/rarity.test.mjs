@@ -135,16 +135,49 @@ test('gem is not the alphabetically last of answers tied at the bottom', () => {
   assert.equal(out.find((a) => a.answer === 'Zytek').tier, 'purple');
 });
 
-test('gem is never picked from a tie', () => {
-  // the two least popular answers tie at 1: the gem is the rarest untied answer.
-  const raw = [...mk(10).map((r) => ({ ...r, popularity: r.popularity + 10 })), { answer: 'Zakspeed', wiki: 'Z1', popularity: 1 }, { answer: 'Zeltweg', wiki: 'Z2', popularity: 1 }];
+test('gem comes from the lowest positive tie group, chosen by hash, preferring a wiki page', () => {
+  const raw = [...mk(10).map((r) => ({ ...r, popularity: r.popularity + 10 })),
+    { answer: 'Zakspeed', wiki: 'Z1', popularity: 1 }, { answer: 'Zeltweg', wiki: 'Z2', popularity: 1 }, { answer: 'Nowiki', popularity: 1 }];
   const out = assignTiers(raw);
-  assert.equal(out.find((a) => a.tier === 'eleven').answer, 'A09');
+  const gem = out.find((a) => a.tier === 'eleven');
+  assert.equal(gem.popularity, 1);
+  assert.ok(['Zakspeed', 'Zeltweg'].includes(gem.answer));
+  // same pick whatever the input order
+  assert.equal(assignTiers([...raw].reverse()).find((a) => a.tier === 'eleven').answer, gem.answer);
 });
 
-test('all ranked answers tied: no usable gem, throws', () => {
+test('all ranked answers tied: still tiers, gem chosen by hash', () => {
   const raw = ['d', 'b', 'a', 'c', 'e', 'f', 'g', 'h'].map((answer) => ({ answer, wiki: answer, popularity: 5 }));
-  assert.throws(() => assignTiers(raw), /gem/);
+  const out = assignTiers(raw);
+  assert.equal(count(out, 'eleven'), 1);
+  assert.equal(assignTiers([...raw].reverse()).find((a) => a.tier === 'eleven').answer, out.find((a) => a.tier === 'eleven').answer);
+});
+
+test('every popularity <= 0: throws', () => {
+  const raw = mk(10).map((r) => ({ ...r, popularity: 0 }));
+  assert.throws(() => assignTiers(raw), RangeError);
+});
+
+test('sitelinks-scale set: the gem is in the bottom tie group, not a rare-but-unique value', () => {
+  // 120 answers with small-integer popularity (sitelinks): heavy ties at the low end.
+  let x = 7;
+  const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const raw = Array.from({ length: 120 }, (_, i) => ({
+    answer: `Rider ${i}`, wiki: `Rider ${i}`, popularity: 1 + Math.floor(rnd() ** 3 * 40),
+  }));
+  const out = assignTiers(raw);
+  const min = Math.min(...raw.map((r) => r.popularity));
+  const gem = out.find((a) => a.tier === 'eleven');
+  assert.equal(gem.popularity, min);
+  assert.ok(raw.filter((r) => r.popularity === min).length > 1, 'fixture has a bottom tie group');
+  assert.equal(out.filter((a) => a.popularity < gem.popularity).length, 0);
+});
+
+test('answers with no wiki page and no popularity do not count against the 80% gate', () => {
+  const raw = [...mk(7), { answer: 'Team X' }, { answer: 'Team Y' }, { answer: 'Team Z' }];
+  const out = assignTiers(raw);
+  for (const n of ['Team X', 'Team Y', 'Team Z']) assert.equal(out.find((a) => a.answer === n).tier, 'purple');
+  assert.equal(count(out, 'eleven'), 1);
 });
 
 test('keeps input order, does not mutate input', () => {

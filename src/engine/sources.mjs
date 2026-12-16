@@ -37,7 +37,7 @@ export const DEFAULT_LIMITS = {
   'api.jolpi.ca': { concurrency: 1, gapMs: 250 },
   'api.openf1.org': { concurrency: 2, gapMs: 150 },
   'query.wikidata.org': { concurrency: 2, gapMs: 0 },
-  'en.wikipedia.org': { concurrency: 4, gapMs: 0 },
+  'en.wikipedia.org': { concurrency: 4, gapMs: 100 },
   'wikimedia.org': { concurrency: 4, gapMs: 0 },
   default: { concurrency: 4, gapMs: 0 },
 };
@@ -254,17 +254,28 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
   // re-requested with those params until complete. A title whose page is missing, or
   // still has no `pageviews` after continuation, is left out of the map (no silent 0).
   // A page the API reports with only null/zero days maps to 0.
-  async function pageviews(titles) {
+  // If a call fails, the map gathered so far is returned (the caller's coverage gate
+  // decides), and no further calls are made. `signal` is checked before every call:
+  // once it aborts, pageviews rejects without calling again.
+  async function pageviews(titles, { signal } = {}) {
     const out = new Map();
+    const check = () => { if (signal?.aborted) throw new Error('cancelled'); };
     for (const batch of chunk([...titles], PV_BATCH)) {
       const base = `${WIKI}?action=query&prop=pageviews&pvipdays=30&titles=${encodeURIComponent(batch.map(sp).join('|'))}&format=json&formatversion=2&origin=*&redirects=1`;
       const views = new Map(); // resolved page title -> summed views
       let query = null;
       let cont = null;
+      let failed = false;
       const seen = new Set();
       for (let i = 0; i < PV_MAX_CALLS; i++) {
+        check();
         const qs = cont ? '&' + new URLSearchParams(cont).toString() : '';
-        const data = await json(base + qs);
+        let data;
+        try { data = await json(base + qs); } catch (e) {
+          if (!(e instanceof SourceError)) throw e;
+          failed = true;
+          break;
+        }
         query ??= data?.query;
         for (const p of data?.query?.pages ?? []) {
           if (!p?.pageviews || typeof p.pageviews !== 'object') continue;
@@ -284,6 +295,7 @@ export function makeSources({ fetch, env, timeoutMs = 8000, userAgent = DEFAULT_
         const p = find(t);
         if (p && views.has(p.title)) out.set(t, views.get(p.title));
       }
+      if (failed) break;
     }
     return out;
   }

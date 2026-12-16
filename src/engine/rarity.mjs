@@ -46,10 +46,14 @@ function tieKey(answer) {
 }
 
 /**
- * Rank answers by popularity into tiers. Throws a RangeError (so the candidate fails and
- * another recipe is used) when fewer than 80% of answers have a positive popularity, or
- * when no answer can be the gem: the gem is the least popular answer whose popularity is
- * positive and not shared with another answer (preferring answers with a wiki page).
+ * Rank answers by popularity into tiers. Answers with neither a wiki page nor a popularity
+ * (e.g. textFallback rows) cannot be looked up: they are left out of the coverage count
+ * and stay purple. Throws a RangeError (so the candidate fails and another recipe is used)
+ * when fewer than 80% of the remaining answers have a positive popularity.
+ * The gem is drawn from the lowest positive popularity group (answers at 0 or below are
+ * never the gem). Within that group the lowest tieKey wins, so a tie is broken stably and
+ * not alphabetically. Answers with a wiki page are preferred: if none in the lowest group
+ * has one, the lowest group among answers that do is used, else any answer.
  */
 export function assignTiers(raw) {
   if (!raw.length) return [];
@@ -59,9 +63,10 @@ export function assignTiers(raw) {
     .sort((a, b) => b.popularity - a.popularity || tieKey(a.answer) - tieKey(b.answer)
       || String(a.answer).localeCompare(String(b.answer), 'en'));
   const n = ranked.length;
+  const eligible = raw.filter((r) => r.wiki || isNum(r.popularity)).length;
   const positive = ranked.filter((r) => r.popularity > 0).length;
-  if (positive < MIN_RANKED_SHARE * raw.length - 1e-9) {
-    throw new RangeError(`could rank only ${positive} of ${raw.length} answers by popularity`);
+  if (!positive || positive < MIN_RANKED_SHARE * eligible - 1e-9) {
+    throw new RangeError(`could rank only ${positive} of ${eligible} answers by popularity`);
   }
 
   const nY = Math.ceil(0.2 * n);
@@ -71,13 +76,14 @@ export function assignTiers(raw) {
     tierOf.set(r, i < nY ? 'yellow' : i < nY + nG ? 'green' : i < nY + nG + nL ? 'latebraker' : 'purple');
   });
 
-  const uses = new Map();
-  for (const r of ranked) uses.set(r.popularity, (uses.get(r.popularity) ?? 0) + 1);
-  const gemOk = (r) => r.popularity > 0 && uses.get(r.popularity) === 1;
-  let eleven = null;
-  for (let i = n - 1; i >= 0 && !eleven; i--) if (ranked[i].wiki && gemOk(ranked[i])) eleven = ranked[i];
-  for (let i = n - 1; i >= 0 && !eleven; i--) if (gemOk(ranked[i])) eleven = ranked[i];
-  if (!eleven) throw new RangeError('no untied answer can be the gem');
+  const pickGem = (pool) => {
+    if (!pool.length) return null;
+    const low = Math.min(...pool.map((r) => r.popularity));
+    return pool.filter((r) => r.popularity === low)
+      .reduce((best, r) => (tieKey(r.answer) < tieKey(best.answer) ? r : best));
+  };
+  const pos = ranked.filter((r) => r.popularity > 0);
+  const eleven = pickGem(pos.filter((r) => r.wiki)) ?? pickGem(pos);
   for (const r of oversteerIds(ranked, eleven)) tierOf.set(r, 'oversteer');
   tierOf.set(eleven, 'eleven');
 

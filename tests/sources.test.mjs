@@ -105,6 +105,69 @@ test('pageviews stops on a repeated continue token and leaves the rest absent', 
   assert.equal(m.has('B'), false);
 });
 
+test('pageviews stops a batch after 12 calls', async () => {
+  let k = 0;
+  const f = stub(() => resp({ continue: { pvipcontinue: `t${++k}`, continue: '||' }, query: { pages: [{ title: 'A', pageviews: { a: 4 } }, { title: 'B' }] } }));
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'en.wikipedia.org': { concurrency: 4, gapMs: 0 } } });
+  const m = await s.wiki.pageviews(['A', 'B']);
+  assert.equal(f.calls.length, 12);
+  assert.equal(m.get('A'), 4);
+  assert.equal(m.has('B'), false);
+});
+
+test('pageviews continues within each of two batches; tokens do not leak between batches', async () => {
+  const titles = Array.from({ length: 60 }, (_, i) => `P${i}`);
+  const f = stub((url) => {
+    const u = new URL(url);
+    const batch = u.searchParams.get('titles').split('|');
+    const cont = u.searchParams.get('pvipcontinue');
+    const half = Math.ceil(batch.length / 2);
+    const part = cont ? batch.slice(half) : batch.slice(0, half);
+    const pages = batch.map((t) => (part.includes(t) ? { title: t, pageviews: { a: 7 } } : { title: t }));
+    return resp({ ...(cont ? {} : { continue: { pvipcontinue: batch[half], continue: '||' } }), query: { pages } });
+  });
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'en.wikipedia.org': { concurrency: 4, gapMs: 0 } } });
+  const m = await s.wiki.pageviews(titles);
+  assert.equal(f.calls.length, 4);
+  assert.equal(new URL(f.calls[0].url).searchParams.get('pvipcontinue'), null);
+  assert.equal(new URL(f.calls[2].url).searchParams.get('pvipcontinue'), null);
+  assert.equal(new URL(f.calls[2].url).searchParams.get('titles').split('|').length, 10);
+  assert.equal(m.size, 60);
+  assert.ok([...m.values()].every((v) => v === 7));
+});
+
+test('pageviews returns the partial map when a later call fails', async () => {
+  const f = stub((url, _o, n) => (n === 1
+    ? resp({ continue: { pvipcontinue: 'B', continue: '||' }, query: { pages: [{ title: 'A', pageviews: { a: 9 } }, { title: 'B' }] } })
+    : resp({}, 500)));
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'en.wikipedia.org': { concurrency: 4, gapMs: 0 } } });
+  const m = await s.wiki.pageviews(['A', 'B']);
+  assert.equal(m.get('A'), 9);
+  assert.equal(m.has('B'), false);
+  assert.equal(f.calls.length, 3); // first call, then the failing continuation and its one retry
+});
+
+test('pageviews stops calling once its signal aborts', async () => {
+  const ctl = new AbortController();
+  const f = stub(() => {
+    ctl.abort();
+    return resp({ continue: { pvipcontinue: 'B', continue: '||' }, query: { pages: [{ title: 'A', pageviews: { a: 1 } }, { title: 'B' }] } });
+  });
+  const s = makeSources({ fetch: f, env: 'node', limits: { 'en.wikipedia.org': { concurrency: 4, gapMs: 0 } } });
+  const titles = Array.from({ length: 120 }, (_, i) => (i === 0 ? 'A' : i === 1 ? 'B' : `T${i}`));
+  await assert.rejects(s.wiki.pageviews(titles, { signal: ctl.signal }), /cancel/);
+  assert.equal(f.calls.length, 1);
+});
+
+test('en.wikipedia.org has a small default gap between request starts', async () => {
+  const sleeps = [];
+  const f = stub(() => resp({ query: { pages: [] } }));
+  const s = makeSources({ fetch: f, env: 'node', sleep: async (ms) => { sleeps.push(ms); } });
+  await s.json('https://en.wikipedia.org/a');
+  await s.json('https://en.wikipedia.org/b');
+  assert.ok(sleeps.length === 1 && sleeps[0] > 50 && sleeps[0] <= 100, String(sleeps));
+});
+
 test('summaries map to first sentence, follow redirects, batches of 20', async () => {
   const f = stub(url => {
     const u = new URL(url);
@@ -235,7 +298,7 @@ test('default limits: other hosts can run in parallel', async () => {
   let active = 0, maxActive = 0;
   const f = stub(async () => { active++; maxActive = Math.max(maxActive, active); await tick(5); active--; return resp({}); });
   const s = makeSources({ fetch: f, env: 'node' });
-  await Promise.all([1, 2, 3].map((i) => s.json(`https://en.wikipedia.org/${i}`)));
+  await Promise.all([1, 2, 3].map((i) => s.json(`https://example.org/${i}`)));
   assert.ok(maxActive > 1 && maxActive <= 4);
 });
 

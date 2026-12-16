@@ -344,6 +344,23 @@ test('pipeline: >=80% pageviews keep pageviews; the rest stay unranked', async (
   assert.equal(out.answers[3].tier, 'purple');
 });
 
+test('pipeline: answers with no wiki page are left out of the coverage gate (textFallback recipes)', async () => {
+  const raw = [...answers(7), { answer: 'Team Alpha' }, { answer: 'Team Bravo' }, { answer: 'Team Charlie' }];
+  const out = await resolveCandidate(one(raw), fakeSrc());
+  for (const n of ['Team Alpha', 'Team Bravo', 'Team Charlie']) assert.equal(out.answers.find((a) => a.answer === n).tier, 'purple');
+  assert.equal(out.gem.answer, 'Ans Number6');
+});
+
+test('pipeline: the abort signal reaches pageviews', async () => {
+  const src = fakeSrc();
+  let got;
+  const inner = src.wiki.pageviews;
+  src.wiki.pageviews = async (titles, opts) => { got = opts?.signal; return inner(titles); };
+  const ctl = new AbortController();
+  await resolveCandidate(one(answers(10)), src, { signal: ctl.signal });
+  assert.equal(got, ctl.signal);
+});
+
 test('pipeline: summary failure omits the fact but keeps the gem', async () => {
   const out = await resolveCandidate(one(answers(10)), fakeSrc({ failSummaries: true }));
   assert.equal(out.gem.answer, 'Ans Number9');

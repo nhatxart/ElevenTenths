@@ -156,6 +156,9 @@ function guardSrc(obj, signal) {
     if (typeof v === 'function') {
       out[k] = (...args) => {
         if (signal.aborted) throw new Error('cancelled');
+        // pageviews makes many calls (batches × continuations): hand it the signal so it
+        // can stop between them, not only at entry.
+        if (k === 'pageviews') return v.call(obj, args[0], { ...(args[1] || {}), signal });
         return v.apply(obj, args);
       };
     } else if (v && typeof v === 'object' && !(v instanceof Map) && !(v instanceof Set)) out[k] = guardSrc(v, signal);
@@ -188,23 +191,33 @@ function addAutoAliases(answers, surname = true) {
   });
 }
 
-// Popularity for tiering. Recipe-supplied popularity is kept. The rest come from 30-day
-// pageviews; if pageviews fail or leave fewer than MIN_RANKED_SHARE of all answers with a
-// positive popularity, sitelinks are used instead for every such answer (one scale, never
-// mixed) when they cover more answers. assignTiers throws if coverage is still too low.
+// Popularity for tiering. Recipe-supplied popularity is kept as is (so a set may hold
+// recipe values next to the source chosen here). Every other answer gets 30-day
+// pageviews. If pageviews fail or leave fewer than MIN_RANKED_SHARE of the lookup-able
+// answers with a positive popularity, sitelinks are used instead for every answer that
+// still needs one, when they cover more answers: those answers then share one scale,
+// never pageviews for some and sitelinks for others. Answers with neither a wiki page nor
+// a popularity are left out of the coverage count (they stay purple).
+// On the sitelinks fallback popularity equals sitelinks, so the oversteer regression in
+// assignTiers has zero residuals and oversteer never fires: that is intended.
+// assignTiers throws if coverage is still too low.
 async function addPopularity(answers, src) {
   const need = answers.filter((a) => !isNum(a.popularity));
   const withWiki = need.filter((a) => a.wiki);
   let views = new Map();
   if (withWiki.length) {
-    try { views = await src.wiki.pageviews([...new Set(withWiki.map((a) => a.wiki))]); } catch { views = new Map(); }
+    try { views = await src.wiki.pageviews([...new Set(withWiki.map((a) => a.wiki))]); } catch (e) {
+      if (e?.message === 'cancelled') throw e;
+      views = new Map();
+    }
   }
   const fromViews = (a) => (a.wiki ? views.get(a.wiki) : undefined);
   const fromLinks = (a) => a.sitelinks;
+  const eligible = answers.filter((a) => a.wiki || isNum(a.popularity)).length;
   const given = answers.filter((a) => isNum(a.popularity) && a.popularity > 0).length;
   const covered = (get) => given + need.filter((a) => { const v = get(a); return isNum(v) && v > 0; }).length;
   let pick = fromViews;
-  if (covered(fromViews) < MIN_RANKED_SHARE * answers.length && covered(fromLinks) > covered(fromViews)) pick = fromLinks;
+  if (covered(fromViews) < MIN_RANKED_SHARE * eligible && covered(fromLinks) > covered(fromViews)) pick = fromLinks;
   for (const a of need) {
     const v = pick(a);
     if (isNum(v)) a.popularity = v;
