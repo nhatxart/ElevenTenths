@@ -1,6 +1,8 @@
 // Shared SPARQL row -> RawAnswer mapping for Wikidata circuit queries.
 // Short names players type that the engine's suffix-stripping would not produce.
 const SHORT = {
+  'Circuit de la Sarthe': ['Le Mans'],
+  'Red Bull Ring': ['Österreichring', 'Osterreichring', 'A1-Ring'],
   'Baku City Circuit': ['Baku'],
   'Marina Bay Street Circuit': ['Marina Bay', 'Singapore'],
   'Albert Park Circuit': ['Albert Park', 'Melbourne'],
@@ -102,7 +104,7 @@ export function titleCircuit(title) {
 export async function wikidataAliases(src, titles) {
   const out = new Map();
   if (!titles.length) return out;
-  const vals = titles.map((t) => `<https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}>`).join(' ');
+  const vals = titles.map((t) => `<https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_')).replace(/'/g, '%27')}>`).join(' ');
   let rows;
   try {
     rows = await src.sparql(`SELECT ?article ?alt ?city WHERE {
