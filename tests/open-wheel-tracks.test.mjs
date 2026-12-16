@@ -220,27 +220,71 @@ test('endurance nationality: British includes the home nations P1532 often names
   assert.match(countryValues(COUNTRIES.British), /wd:Q22/);
 });
 
-for (const [recipe, cat, sample] of [
-  [formulaE, 'Formula E circuits', ['Circuit de Monaco', 'Tempelhof Airport Street Circuit', 'Excel London', 'Brands Hatch', 'Riyadh Street Circuit', 'Long Beach Street Circuit', 'Marina Bay Street Circuit', 'Sanya Street Circuit']],
-  [wscVenue, 'World Sportscar Championship circuits', ['Circuit de Spa-Francorchamps', 'Mille Miglia', 'Zeltweg Air Base', 'Sebring International Raceway', 'Autodrome de Linas-Montlhéry', 'Brands Hatch', 'Nürburgring', 'Autopolis']],
-]) {
-  test(`${recipe.id}: one category call, short names match, failure propagates`, async () => {
-    assert.equal(recipe.difficulty, recipe === formulaE ? 'mid' : 'deep');
-    let asked;
-    const src = fakeSrc({ wiki: { categoryMembers: async (c) => { asked = c; return sample; } } });
-    const { answers } = await resolveCandidate({ recipe, params: {} }, src);
-    assert.equal(asked, cat);
-    assert.equal(answers.length, sample.length);
-    const r = round(answers);
-    if (recipe === formulaE) {
-      assert.equal(judge(r, 'Monaco').answer.answer, 'Circuit de Monaco');
-      assert.equal(judge(r, 'Tempelhof').answer.answer, 'Tempelhof Airport Street Circuit');
-    } else {
-      assert.equal(judge(r, 'Spa').answer.answer, 'Circuit de Spa-Francorchamps');
-      assert.equal(judge(r, 'Montlhery').answer.answer, 'Autodrome de Linas-Montlhéry');
-      assert.equal(judge(r, 'Base').ok, false);
+const art = (t) => `https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}`;
+// Fake WDQS: the navbox query (mwapi links) returns navbox titles; the alias query returns rows.
+function wdqs({ navbox = [], aliases = {}, failNavbox = false, failAliases = false } = {}) {
+  return async (q) => {
+    if (/mwapi:generator "links"/.test(q)) {
+      if (failNavbox) throw new Error('wdqs down');
+      return navbox.map((t) => ({ title: { value: t } }));
     }
-    const bad = fakeSrc({ wiki: { categoryMembers: async () => { throw new Error('429'); } } });
-    await assert.rejects(recipe.resolve({}, bad), /429/);
-  });
+    if (/skos:altLabel/.test(q)) {
+      if (failAliases) throw new Error('wdqs down');
+      return Object.entries(aliases).flatMap(([t, vs]) => vs.map((v) => ({ article: { value: art(t) }, alt: { value: v } })));
+    }
+    throw new Error('unexpected query');
+  };
 }
+
+test('formula-e-circuit: mid, never-run venues denied, short names and Wikidata aliases match', async () => {
+  assert.equal(formulaE.difficulty, 'mid');
+  const cat = ['Circuit de Monaco', 'Tempelhof Airport Street Circuit', 'Excel London', 'Brands Hatch', 'Circuit Zandvoort',
+    'Circuit of the Americas', 'Riyadh Street Circuit', 'Long Beach Street Circuit', 'Marina Bay Street Circuit', 'Sanya Street Circuit',
+    "Circuito Cittadino dell'EUR", 'Circuit Ricardo Tormo', 'Autódromo Hermanos Rodríguez', 'Miami International Autodrome'];
+  let asked;
+  const src = fakeSrc({
+    wiki: { categoryMembers: async (c) => { asked = c; return cat; } },
+    sparql: wdqs({ aliases: { 'Autódromo Hermanos Rodríguez': ['Mexico City'] } }),
+  });
+  const { answers } = await resolveCandidate({ recipe: formulaE, params: {} }, src);
+  assert.equal(asked, 'Formula E circuits');
+  const names = answers.map((a) => a.answer);
+  for (const no of ['Brands Hatch', 'Circuit Zandvoort', 'Circuit of the Americas']) assert.ok(!names.includes(no), no);
+  assert.ok(names.includes('Miami International Autodrome'));
+  const r = round(answers);
+  for (const [input, want] of [['Monaco', 'Circuit de Monaco'], ['Tempelhof', 'Tempelhof Airport Street Circuit'],
+    ['EUR', "Circuito Cittadino dell'EUR"], ['Rome', "Circuito Cittadino dell'EUR"], ['Valencia', 'Circuit Ricardo Tormo'],
+    ['Mexico City', 'Autódromo Hermanos Rodríguez']]) assert.equal(judge(r, input).answer?.answer, want, input);
+  // Aliases are extras: a failed alias query still resolves; a failed category call fails.
+  const noAlias = fakeSrc({ wiki: { categoryMembers: async () => cat }, sparql: wdqs({ failAliases: true }) });
+  assert.equal((await formulaE.resolve({}, noAlias)).length, cat.length - 3);
+  const bad = fakeSrc({ wiki: { categoryMembers: async () => { throw new Error('429'); } }, sparql: wdqs() });
+  await assert.rejects(formulaE.resolve({}, bad), /429/);
+});
+
+test('wsc-venue: category plus navbox venues (Le Mans), both required, natural aliases', async () => {
+  assert.equal(wscVenue.difficulty, 'deep');
+  const cat = ['Circuit de Spa-Francorchamps', 'Mille Miglia', 'Zeltweg Air Base', 'Sebring International Raceway',
+    'Autodrome de Linas-Montlhéry', 'Brands Hatch', 'Nürburgring', 'Autopolis', 'Circuito delle Madonie', 'Reims-Gueux', 'Red Bull Ring'];
+  const navbox = ['Circuit de la Sarthe', 'Dijon-Prenois', 'Autodromo di Pergusa', 'Carrera Panamericana', 'Nürburgring',
+    'List of World Sportscar Championship circuits', 'World Sportscar Championship'];
+  const src = fakeSrc({
+    wiki: { categoryMembers: async () => cat },
+    sparql: wdqs({ navbox, aliases: { 'Red Bull Ring': ['Österreichring'], 'Circuit de la Sarthe': ['Le Mans'] } }),
+  });
+  const { answers } = await resolveCandidate({ recipe: wscVenue, params: {} }, src);
+  const names = answers.map((a) => a.answer);
+  for (const want of ['Circuit de la Sarthe', 'Dijon-Prenois', 'Autodromo di Pergusa', 'Carrera Panamericana']) assert.ok(names.includes(want), want);
+  assert.equal(names.length, cat.length + 4, 'union without duplicates, list page and series article');
+  const r = round(answers);
+  for (const [input, want] of [['Spa', 'Circuit de Spa-Francorchamps'], ['Montlhery', 'Autodrome de Linas-Montlhéry'],
+    ['Targa Florio', 'Circuito delle Madonie'], ['Reims', 'Reims-Gueux'], ['Osterreichring', 'Red Bull Ring'],
+    ['Le Mans', 'Circuit de la Sarthe'], ['Dijon', 'Dijon-Prenois'], ['Pergusa', 'Autodromo di Pergusa']]) assert.equal(judge(r, input).answer?.answer, want, input);
+  assert.equal(judge(r, 'Base').ok, false);
+  const noNav = fakeSrc({ wiki: { categoryMembers: async () => cat }, sparql: wdqs({ failNavbox: true }) });
+  await assert.rejects(wscVenue.resolve({}, noNav), /wdqs down/);
+  const emptyNav = fakeSrc({ wiki: { categoryMembers: async () => cat }, sparql: wdqs({ navbox: [] }) });
+  await assert.rejects(wscVenue.resolve({}, emptyNav), /no links/);
+  const noCat = fakeSrc({ wiki: { categoryMembers: async () => { throw new Error('429'); } }, sparql: wdqs({ navbox }) });
+  await assert.rejects(wscVenue.resolve({}, noCat), /429/);
+});

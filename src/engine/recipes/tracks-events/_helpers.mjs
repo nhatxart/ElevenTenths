@@ -30,6 +30,13 @@ const SHORT = {
   'Autodrome de Linas-Montlhéry': ['Montlhéry', 'Linas-Montlhéry'],
   'Zeltweg Air Base': ['Zeltweg'],
   'Excel London': ['ExCeL'],
+  // Natural names Wikidata has neither as an alias nor as the item's city (checked 2026-12-16).
+  'Circuito delle Madonie': ['Targa Florio', 'Madonie'],
+  'Reims-Gueux': ['Reims', 'Gueux'],
+  "Circuito Cittadino dell'EUR": ['EUR', 'Rome', 'EUR Street Circuit'],
+  'Circuit Ricardo Tormo': ['Valencia', 'Cheste'],
+  'Dijon-Prenois': ['Dijon', 'Prenois'],
+  'Autodromo di Pergusa': ['Pergusa', 'Enna-Pergusa'],
 };
 // Case-insensitive lookup: Wikidata labels and titles vary ("Detroit street circuit").
 const SHORT_LC = new Map(Object.entries(SHORT).map(([k, v]) => [k.toLowerCase(), v]));
@@ -86,4 +93,39 @@ export function titleCircuit(title) {
   const aliases = [...(shortFor(title) ?? shortFor(answer) ?? [])];
   if (norm(answer) !== answer) aliases.push(norm(answer));
   return { answer, aliases, wiki: title };
+}
+
+// Wikidata names for circuits given as enwiki titles: English alternative labels ("Österreichring"
+// for the Red Bull Ring) and the label of the city the circuit is located in (P131 a city:
+// "Mexico City", "Le Mans"). One SPARQL call. Aliases are extras, so a failure gives no extra
+// aliases rather than failing the candidate. Returns Map(title -> string[]).
+export async function wikidataAliases(src, titles) {
+  const out = new Map();
+  if (!titles.length) return out;
+  const vals = titles.map((t) => `<https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}>`).join(' ');
+  let rows;
+  try {
+    rows = await src.sparql(`SELECT ?article ?alt ?city WHERE {
+  VALUES ?article { ${vals} } ?article schema:about ?item .
+  { ?item skos:altLabel ?alt . FILTER(LANG(?alt) = "en") }
+  UNION { ?item wdt:P131 ?loc . ?loc wdt:P31/wdt:P279* wd:Q515 ; rdfs:label ?city . FILTER(LANG(?city) = "en") }
+}`);
+  } catch (e) {
+    if (e?.message === 'cancelled') throw e;
+    return out;
+  }
+  for (const r of rows ?? []) {
+    const t = r.article?.value ? src.wiki.titleFromUrl(r.article.value) : undefined;
+    const v = r.alt?.value ?? r.city?.value;
+    if (!t || !v || v.length > 40) continue;
+    out.set(t, [...(out.get(t) ?? []), v]);
+  }
+  return out;
+}
+
+// Add wikidataAliases to RawAnswers that carry a wiki title.
+export async function withWikidataAliases(src, answers) {
+  const extra = await wikidataAliases(src, answers.map((a) => a.wiki).filter(Boolean));
+  for (const a of answers) if (extra.has(a.wiki)) a.aliases = [...new Set([...(a.aliases ?? []), ...extra.get(a.wiki)])];
+  return answers;
 }
