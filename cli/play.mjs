@@ -42,7 +42,7 @@ function fakeSetup() {
   const src = {
     wiki: {
       async pageviews(titles) { return new Map([...titles].map((t) => [t, 1])); },
-      async summaries(titles) { return new Map([...titles].map((t) => [t, `${t.replace(/_/g, ' ')} is a fake fact. It has more.`])); },
+      async summaries(titles) { return new Map([...titles].map((t) => [t, `${t.replace(/_/g, ' ')} is a fake racing driver who won a fake championship race. It has more.`])); },
     },
   };
   return { registry, src };
