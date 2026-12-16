@@ -198,9 +198,12 @@ test('real registry: a year of dailies spreads recipe use and avoids back-to-bac
     prev = p;
   }
   const v = [...uses.values()];
-  // Before the fix: 12-51 uses and 223 back-to-back repeats over 2026.
-  assert.ok(Math.max(...v) <= 2.75 * Math.min(...v), `uses ${Math.min(...v)}-${Math.max(...v)}`);
-  assert.ok(backToBack <= 10, `back-to-back repeats: ${backToBack}`);
+  // Generous bounds, so recipe edits do not break this. Before the fix over 2026: 12-51
+  // uses (mean 28) and 223 back-to-back repeats; after: 15-39 and 1.
+  const mean = (365 * 7) / v.length;
+  assert.ok(Math.max(...v) <= 2 * mean, `max uses ${Math.max(...v)} vs mean ${mean.toFixed(1)}`);
+  assert.ok(Math.min(...v) >= 0.25 * mean, `min uses ${Math.min(...v)} vs mean ${mean.toFixed(1)}`);
+  assert.ok(backToBack <= 30, `back-to-back repeats: ${backToBack}`);
 });
 
 test('groups are reused only when rounds exceed groups', () => {
@@ -649,16 +652,39 @@ test('recipe surnameAliases:false drops the last-token auto alias only', async (
   assert.ok(!al(off).includes('Verstappen'));
 });
 
-test('"X Sr" / "X Snr" reach a plain "X" unless the round also has "X Jr"', async () => {
+// Name-shaped fillers, so the set reads as people.
+const PEOPLE = ['Ayrton Senna', 'Alain Prost', 'Niki Lauda', 'James Hunt', 'Jim Clark', 'Graham Hill', 'Jackie Stewart', 'Mika Hakkinen']
+  .map((answer) => ({ answer, wiki: answer }));
+
+test('"X Sr" / "X Snr" reach a plain "X", also when the round has "X Jr"; Jr still goes to Jr', async () => {
   const src = fakeSrc();
   const out = await resolveCandidate(one([{ answer: 'Dale Earnhardt', wiki: 'Dale Earnhardt' }, { answer: 'Nelson Piquet', wiki: 'Nelson Piquet' },
-    { answer: 'Nelson Piquet Jr.', wiki: 'Nelson Piquet Jr.' }, ...answers(8)]), src);
+    { answer: 'Nelson Piquet Jr.', wiki: 'Nelson Piquet Jr.' }, ...PEOPLE]), src);
   const r = { answers: out.answers };
   assert.equal(judge(r, 'Dale Earnhardt Sr').answer.answer, 'Dale Earnhardt');
   assert.equal(judge(r, 'Dale Earnhardt Snr.').answer.answer, 'Dale Earnhardt');
   assert.equal(judge(r, 'Dale Earnhardt Jr').ok, false);
-  assert.notEqual(judge(r, 'Nelson Piquet Sr').answer?.answer, 'Nelson Piquet');
+  assert.equal(judge(r, 'Nelson Piquet Sr').answer.answer, 'Nelson Piquet');
+  assert.equal(judge(r, 'Nelson Piquet Snr').answer.answer, 'Nelson Piquet');
   assert.equal(judge(r, 'Nelson Piquet Jr').answer.answer, 'Nelson Piquet Jr.');
+  assert.equal(judge(r, 'Nelson Piquet Jnr').answer.answer, 'Nelson Piquet Jr.');
+});
+
+test('people-only aliases: not for sets of things, nor for surnameAliases:false; a recipe can force them', async () => {
+  const things = [{ answer: 'Gran Turismo Sport', wiki: 'Gran Turismo Sport' }, { answer: 'Circuit de la Sarthe', wiki: 'Circuit de la Sarthe' },
+    { answer: 'Juan Pablo Montoya', wiki: 'Juan Pablo Montoya' }, ...answers(8)];
+  const aliasesOf = (out, name) => out.answers.find((a) => a.answer === name).aliases;
+  let out = await resolveCandidate(one(things), fakeSrc());
+  assert.ok(!aliasesOf(out, 'Gran Turismo Sport').includes('Gran Turismo Sport Sr'));
+  assert.ok(!aliasesOf(out, 'Juan Pablo Montoya').includes('Pablo Montoya')); // not a people set
+  out = await resolveCandidate(one([{ answer: 'Juan Pablo Montoya', wiki: 'JPM' }, ...PEOPLE]), fakeSrc());
+  assert.ok(aliasesOf(out, 'Juan Pablo Montoya').includes('Pablo Montoya'));
+  assert.ok(aliasesOf(out, 'Juan Pablo Montoya').includes('Juan Pablo Montoya Sr'));
+  out = await resolveCandidate(one([{ answer: 'Juan Pablo Montoya', wiki: 'JPM' }, ...PEOPLE], { surnameAliases: false }), fakeSrc());
+  assert.ok(!aliasesOf(out, 'Juan Pablo Montoya').includes('Pablo Montoya'));
+  out = await resolveCandidate(one(things, { people: true }), fakeSrc());
+  assert.ok(aliasesOf(out, 'Juan Pablo Montoya').includes('Pablo Montoya'));
+  assert.ok(!aliasesOf(out, 'Gran Turismo Sport').includes('Gran Turismo Sport Sr')); // still needs a name shape
 });
 
 // ---------- gem fact quality ----------
@@ -682,6 +708,13 @@ test('factOk: a gem fact needs 8+ words and a motorsport word', () => {
   assert.equal(factOk('Hans Rauch is an Austrian rally driver who competed in the European championship.'), true);
   assert.equal(factOk('Gran Turismo 4 is a 2004 racing video game developed by Polyphony Digital.'), true);
   assert.equal(factOk('The Michelin Pilot Sport is a tyre made for high performance road use.'), true);
+  // Unicode boundaries, "engined", the added keywords, parentheses not counted.
+  assert.equal(factOk('The Alpine A110 is a two-door coupé from Dieppe.'), true);
+  assert.equal(factOk('The Matra MS80 was a Cosworth-engined Formula One car.'), true);
+  assert.equal(factOk('Thruxton is a venue in Hampshire, England, used since 1968.'), true);
+  assert.equal(factOk('The Ducati 916 is a sport bike made in Italy.'), true);
+  assert.equal(factOk('Gordon Murray is a South African-born British designer.'), true);
+  assert.equal(factOk('Hans Rauch (1 March 1899 – 22 August 1958) was a racing man.'), false);
 });
 
 test('gem fact: a namesake, short, redirected or disambiguation page falls to the next-lowest answer', async () => {
@@ -735,7 +768,9 @@ test('answers sharing one page: only the answer named after the page keeps the v
   assert.equal(sar.popularity, 90000);
   assert.equal(sar.tier, 'yellow');
   assert.equal('popularity' in bug, false);
-  assert.equal(bug.tier, 'purple');
+  // The loser scores what the keeper scores: never 10 + 85 for one page.
+  assert.equal(bug.tier, 'yellow');
+  assert.equal(bug.points, sar.points);
   assert.equal(bug.sharedPage, true);
   assert.notEqual(out.gem.answer, 'Bugatti Circuit');
 });
@@ -762,5 +797,28 @@ test('two redirects to one page with neither named after it: the first keeps the
   const raw = [{ answer: 'GT for Boys', wiki: 'GT for Boys' }, { answer: 'GT Kids', wiki: 'GT Kids' }, ...answers(8)];
   const out = await resolveCandidate(one(raw), src);
   assert.equal(out.answers.find((a) => a.answer === 'GT for Boys').popularity, 50000);
-  assert.equal(out.answers.find((a) => a.answer === 'GT Kids').tier, 'purple');
+  const kids = out.answers.find((a) => a.answer === 'GT Kids');
+  assert.equal(kids.tier, out.answers.find((a) => a.answer === 'GT for Boys').tier);
+});
+
+test('a shared-page loser whose keeper is the gem gets purple, never a second gem', async () => {
+  const src = fakeSrc();
+  src.wiki.pageviews = async (titles) => {
+    const m = new Map([...titles].map((t) => [t, /^Low/.test(t) ? 1 : 1000 - Number(/(\d+)$/.exec(t)?.[1] ?? 0)]));
+    m.resolved = new Map([...titles].map((t) => [t, /^Low/.test(t) ? 'Low Page' : t]));
+    return m;
+  };
+  const raw = [{ answer: 'Low Page', wiki: 'Low Page' }, { answer: 'Low Alias', wiki: 'Low Alias' }, ...answers(8)];
+  const out = await resolveCandidate(one(raw), src);
+  assert.equal(out.gem.answer, 'Low Page');
+  assert.equal(out.answers.filter((a) => a.tier === 'eleven').length, 1);
+  assert.equal(out.answers.find((a) => a.answer === 'Low Alias').tier, 'purple');
+});
+
+test('difficulty fallback prefers the nearest difficulty: deep falls to mid before easy', () => {
+  const reg = [mkRecipe('ow-easy', 'open-wheel', 'easy'), mkRecipe('ow-mid', 'open-wheel', 'mid'), mkRecipe('ow-easy2', 'open-wheel', 'easy')];
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const ch = challengeFor({ code: encodeChallenge({ kind: 'custom', seed, groups: ['open-wheel'], mix: [0, 0, 3], rounds: 3, timer: 25 }) });
+    for (const s of planRounds(ch, reg)) assert.equal(s.candidates[0].recipe.id, 'ow-mid');
+  }
 });

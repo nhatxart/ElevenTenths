@@ -71,11 +71,32 @@ const ENDS_NUMBERED = /(?:\d|\b(?:[IVXLC]{2,}|[IVX]))$/;
 // Name-shaped words for the given-name alias: a capitalised word, or a lower-case particle.
 const NAME_WORD = /^\p{Lu}[\p{L}'’.-]*$/u;
 const PARTICLES = new Set(['de', 'da', 'di', 'do', 'dos', 'das', 'del', 'della', 'der', 'den', 'van', 'von', 'la', 'le', 'du', 'y']);
-const nameWord = (w) => NAME_WORD.test(w) && !GENERIC.has(normalize(w));
+// Capitalised words common in team, studio, game and car names but not in people's names.
+const NON_NAME = new Set([
+  'sport', 'sports', 'studios', 'studio', 'digital', 'interactive', 'entertainment', 'software', 'simulazioni',
+  'motors', 'automobiles', 'automobili', 'works', 'gt', 'gtr', 'rs', 'turismo', 'horizon', 'legends', 'online',
+  'manager', 'tour', 'evolution', 'ring', 'arena', 'prix', 'island', 'mountain', 'hill', 'lake', 'valley',
+  'red', 'bull', 'ferrari', 'porsche', 'mercedes', 'amg', 'audi', 'bmw', 'toyota', 'honda', 'nissan', 'ford',
+]);
+const nameWord = (w) => NAME_WORD.test(w) && !GENERIC.has(normalize(w)) && !NON_NAME.has(normalize(w));
+
+/**
+ * Does `answer` look like a person's name: 2-5 words, each a capitalised name word or a
+ * particle (de, van, ...), an optional trailing Jr/Sr, no digits, colons or team/game words?
+ */
+export function nameShaped(answer) {
+  const base = stripParen(answer);
+  if (/[\d:]/.test(base)) return false;
+  const tokens = base.split(/\s+/).filter(Boolean);
+  const core = /^(?:jr|jnr|sr|snr)\.?$/i.test(tokens[tokens.length - 1] ?? '') ? tokens.slice(0, -1) : tokens;
+  return core.length >= 2 && core.length <= 5 && nameWord(core[0]) && nameWord(core[core.length - 1])
+    && core.every((w) => PARTICLES.has(w) || nameWord(w));
+}
 
 // opts.surname=false disables the last-token alias (generic words such as "France" or
-// "Engine") and the given-name alias below, as both only make sense for people.
-export function autoAliases(answer, wiki, { surname = true } = {}) {
+// "Engine"). opts.person (default: surname) enables the given-name alias below, which
+// only makes sense for people; it also needs the answer itself to be nameShaped.
+export function autoAliases(answer, wiki, { surname = true, person = surname } = {}) {
   const out = [];
   const base = stripParen(answer);
   const tokens = base.split(/\s+/).filter(Boolean);
@@ -85,9 +106,9 @@ export function autoAliases(answer, wiki, { surname = true } = {}) {
   }
   // A person's name of 3+ words without the first given name ("José Froilán González" ->
   // "Froilán González"). Never a single word: that is the surname alias's job.
-  if (surname && tokens.length >= 3 && nameWord(tokens[0])) {
+  if (person && tokens.length >= 3 && nameShaped(base)) {
     const rest = tokens.slice(1);
-    if (rest.every((w) => PARTICLES.has(w) || nameWord(w)) && rest.some((w) => !PARTICLES.has(w))) out.push(rest.join(' '));
+    if (rest.some((w) => nameWord(w))) out.push(rest.join(' '));
   }
   const okAlias = (r) => normalize(r).length >= 4 && !isGenericPhrase(r);
   const addStripped = (from) => {

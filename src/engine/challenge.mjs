@@ -4,7 +4,7 @@ import { makeRng, deriveSeed } from './rng.mjs';
 import { TIERS } from './tiers.mjs';
 import { TRACKS } from './tracks.mjs';
 import { decodeChallenge, encodeChallenge } from './codes.mjs';
-import { normalize, autoAliases } from './match.mjs';
+import { normalize, autoAliases, nameShaped } from './match.mjs';
 import { assignTiers, MIN_RANKED_SHARE } from './rarity.mjs';
 import { RECIPES } from './recipes/index.mjs';
 
@@ -91,7 +91,8 @@ function weightedPick(rng, items, weight) {
     r -= w[i];
     if (r < 0) return items[i];
   }
-  return items[w.findLastIndex((x) => x > 0)];
+  for (let i = w.length - 1; i >= 0; i--) if (w[i] > 0) return items[i];
+  return items[items.length - 1];
 }
 
 // Group per slot. Custom laps: a seeded shuffle of the chosen groups. Dailies: slots take
@@ -119,7 +120,7 @@ function slotGroups(seed, settings, difficulties, recipes, recent) {
 }
 
 // Recipe order per slot: the slot's group at the right difficulty, then other allowed groups
-// at the right difficulty, then the slot's group at another difficulty. The requested mix
+// at the right difficulty, then the slot's group at another difficulty (nearest first). The requested mix
 // thus outranks the group. Within each band, recipes in `recent` go last.
 function orderSlots(challenge, recipes, recent) {
   const { seed, settings } = challenge;
@@ -135,7 +136,10 @@ function orderSlots(challenge, recipes, recent) {
     const ordered = [
       ...shuf(recipes.filter((r) => r.group === group && r.difficulty === difficulty), 'same'),
       ...shuf(recipes.filter((r) => r.group !== group && allowed.has(r.group) && r.difficulty === difficulty), 'other'),
-      ...shuf(recipes.filter((r) => r.group === group && r.difficulty !== difficulty), 'group'),
+      // Nearest difficulty first: a deep slot falls back to mid before easy.
+      ...shuf(recipes.filter((r) => r.group === group && r.difficulty !== difficulty), 'group')
+        .map((r, i) => ({ r, i, d: Math.abs(DIFFS.indexOf(r.difficulty) - DIFFS.indexOf(difficulty)) }))
+        .sort((x, y) => x.d - y.d || x.i - y.i).map((x) => x.r),
     ];
     const seen = new Set();
     return { slot, difficulty, group, ordered: ordered.filter((r) => !seen.has(r.id) && seen.add(r.id)) };
@@ -275,22 +279,31 @@ function guardSrc(obj, signal) {
   return out;
 }
 
+// Are this recipe's answers people? The recipe can say so with `people: true|false`.
+// Otherwise: never when surnameAliases is false, else when at least PEOPLE_SHARE of the
+// answers are nameShaped (a set of circuits, cars, games or studios is not).
+const PEOPLE_SHARE = 0.8;
+function isPeopleSet(recipe, answers) {
+  if (typeof recipe.people === 'boolean') return recipe.people;
+  if (recipe.surnameAliases === false || !answers.length) return false;
+  return answers.filter((a) => nameShaped(a.answer)).length >= PEOPLE_SHARE * answers.length;
+}
+
 // Add auto aliases. A shared single-token alias (a surname) is kept: judge() resolves it to the
 // most popular answer. A shared MULTI-word auto alias ("Need for Speed") is dropped, whether the
 // other claimant got it from an auto alias, a recipe alias or its own name. Recipe aliases are
 // never dropped.
-// `surname === false` (recipe.surnameAliases === false) skips the last-token, given-name and "X Sr" aliases.
-function addAutoAliases(answers, surname = true) {
+// `surname === false` (recipe.surnameAliases === false) skips the last-token alias.
+// `person` enables the people-only aliases: the name without its first given name, and
+// "X Sr" / "X Snr" for a plain "X" (a typed Jr never matches it: the matcher protects Jr/Sr).
+// Both also need the answer itself to be nameShaped.
+function addAutoAliases(answers, surname = true, person = surname) {
   const names = answers.map((a) => normalize(a.answer));
-  const nameSet = new Set(names);
   const autos = answers.map((a, i) => {
     const own = new Set([names[i], ...a.aliases.map(normalize)]);
-    const list = autoAliases(a.answer, a.wiki, { surname });
-    // "X Sr" / "X Snr" (same normalized form) for a plain "X", unless the round has "X Jr".
+    const list = autoAliases(a.answer, a.wiki, { surname, person });
     const plain = a.answer.trim();
-    if (surname && /\s/.test(plain) && !/\b(?:jr|jnr|sr|snr)\.?$/i.test(plain) && !nameSet.has(normalize(`${plain} Jr`))) {
-      list.push(`${plain} Sr`);
-    }
+    if (person && nameShaped(plain) && !/\b(?:jr|jnr|sr|snr)\.?$/i.test(plain)) list.push(`${plain} Sr`);
     return list.filter((x) => !own.has(normalize(x)));
   });
   const claims = new Map();
@@ -314,10 +327,10 @@ const titleKey = (t) => {
 
 // Answers whose wiki title resolves (after redirects) to the same page as another answer's.
 // Per page, the answer whose own title is that page keeps the views (the first such, else
-// the first answer); the others are returned and get no pageviews ("Bugatti Circuit" ->
-// "Circuit de la Sarthe" next to "Circuit de la Sarthe" itself).
+// the first answer); the others are returned (loser -> keeper) and get no pageviews
+// ("Bugatti Circuit" -> "Circuit de la Sarthe" next to "Circuit de la Sarthe" itself).
 function sharedPageLosers(list, resolved) {
-  const losers = new Set();
+  const losers = new Map();
   if (!(resolved instanceof Map)) return losers;
   const byPage = new Map();
   for (const a of list) {
@@ -329,7 +342,7 @@ function sharedPageLosers(list, resolved) {
   for (const [page, group] of byPage) {
     if (group.length < 2) continue;
     const keep = group.find((a) => titleKey(a.wiki) === page) ?? group[0];
-    for (const a of group) if (a !== keep) losers.add(a);
+    for (const a of group) if (a !== keep) losers.set(a, keep);
   }
   return losers;
 }
@@ -342,8 +355,9 @@ function sharedPageLosers(list, resolved) {
 // never pageviews for some and sitelinks for others. Answers with neither a wiki page nor
 // a popularity are left out of the coverage count (they stay purple).
 // On pageviews, an answer whose page is another answer's page (sharedPageLosers) gets no
-// popularity and is marked `sharedPage`: it is unranked (purple) and, like an answer with
-// no wiki page, left out of the coverage count.
+// popularity and is marked `sharedPage`: like an answer with no wiki page it is left out of
+// the ranking and the coverage count, and it is never the gem. Returns loser -> keeper, so
+// the caller can give each loser its keeper's tier (inheritShared).
 // On the sitelinks fallback popularity equals sitelinks, so the oversteer regression in
 // assignTiers has zero residuals and oversteer never fires: that is intended.
 // assignTiers throws if coverage is still too low.
@@ -362,34 +376,56 @@ async function addPopularity(answers, src) {
   const fromLinks = (a) => a.sitelinks;
   const given = answers.filter((a) => isNum(a.popularity) && a.popularity > 0).length;
   const eligible = (get) => answers.filter((a) => isNum(a.popularity) || (a.wiki && !(get === fromViews && losers.has(a)))).length;
+  const shared = new Map();
   const covered = (get) => given + need.filter((a) => { const v = get(a); return isNum(v) && v > 0; }).length;
   let pick = fromViews;
   if (covered(fromViews) < MIN_RANKED_SHARE * eligible(fromViews) && covered(fromLinks) > covered(fromViews)) pick = fromLinks;
   for (const a of need) {
     const v = pick(a);
     if (isNum(v)) a.popularity = v;
-    else if (pick === fromViews && losers.has(a)) a.sharedPage = true;
+    else if (pick === fromViews && losers.has(a)) { a.sharedPage = true; shared.set(a, losers.get(a)); }
   }
   for (const a of answers) if (!isNum(a.popularity)) delete a.popularity;
+  return shared;
+}
+
+// A shared-page loser scores what its keeper scores (same page, same rarity): typing both
+// "Porsche 911 GT3" and "Porsche 911 GT3 RS" must not earn 10 + 85. A gem keeper's
+// tier stays its own: the loser then gets purple, the tier below the gem.
+function inheritShared(tiered, answers, shared) {
+  if (!shared.size) return tiered;
+  const index = new Map(answers.map((a, i) => [a, i]));
+  return tiered.map((t, i) => {
+    const keeper = shared.get(answers[i]);
+    if (!keeper) return t;
+    const k = tiered[index.get(keeper)];
+    const tier = k.tier === 'eleven' ? 'purple' : k.tier;
+    return { ...t, tier, points: TIERS.find((x) => x.id === tier).points };
+  });
 }
 
 // A gem fact must be about the answer as a motorsport subject: at least 8 words, with a
 // motorsport word in it ("Hans Rauch was a Luftwaffe general" is a namesake, "Timmis
 // designed railway springs" is not the racer).
-const FACT_MIN_WORDS = 8;
-const MOTORSPORT_RE = new RegExp(`\\b(?:${[
+// Words are counted outside parentheses (dates and native spellings do not count). The
+// brief's own short example, "Olson was a racing car constructor." (6 words), stays rejected.
+const FACT_MIN_WORDS = 7;
+// Keywords match on Unicode word boundaries, so "coupé" and "Autódromo" count while
+// "engineer" and "career" do not.
+const MOTORSPORT_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[
   'rac(?:e|es|ed|er|ers|ing)', 'drivers?', 'co-drivers?', 'riders?', 'cars?', 'circuits?', 'championships?', 'champions?',
-  'teams?', 'motor\\w*', 'rall(?:y|ies|ye|ying)', 'grand prix', 'games?', 'simulators?', 'sim racing', 'engines?',
+  'teams?', 'motor[\\p{L}]*', 'rall(?:y|ies|ye|ying)', 'grand prix', 'games?', 'simulators?', 'sim racing', 'engines?', 'engined',
   'tyres?', 'tires?', 'speedways?', 'raceways?', 'tracks?', 'karts?', 'karting', 'formula', 'constructors?',
   'chassis', 'automobiles?', 'vehicles?', 'prototypes?', 'coupés?', 'coupes?', 'sedans?', 'saloons?', 'roadsters?',
   'supercars?', 'hypercars?', 'sports ?cars?', 'endurance', 'indycar', 'nascar', 'le mans', 'f1', 'wrc', 'motogp',
   'superbikes?', 'motocross', 'podiums?', 'pole position', 'laps?', 'hill ?climbs?', 'drag racing', 'autodromo', 'autódromo',
-].join('|')})\\b`, 'i');
+  'gt', 'road course', 'courses?', 'venues?', 'bikes?', 'motorcycles?', 'designers?',
+].join('|')})(?![\\p{L}\\p{N}])`, 'iu');
 
 export function factOk(fact) {
   const t = String(fact ?? '').trim();
-  return t.split(/\s+/).filter((w) => /\p{L}|\d/u.test(w)).length >= FACT_MIN_WORDS && MOTORSPORT_RE.test(t)
-    && !/\bmay (?:also )?refer to\b/i.test(t);
+  const words = t.replace(/\([^()]*\)/g, ' ').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  return words >= FACT_MIN_WORDS && MOTORSPORT_RE.test(t) && !/\bmay (?:also )?refer to\b/i.test(t);
 }
 
 // Up to GEM_TRIES gem candidates: the gem assignTiers picks, then the next-lowest ones.
@@ -414,8 +450,8 @@ export async function resolveCandidate({ recipe, params }, src, { signal } = {})
   if (answers.length < min || answers.length > MAX_ANSWERS) {
     throw new RangeError(`${recipe.id}: ${answers.length} answers (need ${min}-${MAX_ANSWERS})`);
   }
-  addAutoAliases(answers, recipe.surnameAliases !== false);
-  await addPopularity(answers, guarded);
+  addAutoAliases(answers, recipe.surnameAliases !== false, isPeopleSet(recipe, answers));
+  const shared = await addPopularity(answers, guarded);
   stop();
 
   // Gem candidates: each run of assignTiers with the earlier candidates excluded.
@@ -425,11 +461,11 @@ export async function resolveCandidate({ recipe, params }, src, { signal } = {})
     const tiered = assignTiers(answers, { skipGem: skip });
     const k = tiered.findIndex((a) => a.tier === 'eleven');
     if (k < 0) break;
-    tries.push(tiered);
+    tries.push(inheritShared(tiered, answers, shared));
     if (!answers[k].wiki) break; // no page, no fact: nothing better to look up
     skip.add(answers[k]);
   }
-  if (!tries.length) return { answers: assignTiers(answers) };
+  if (!tries.length) return { answers: inheritShared(assignTiers(answers), answers, shared) };
   const gemOf = (tiered) => tiered.find((a) => a.tier === 'eleven');
   const titles = [...new Set(tries.map(gemOf).map((g) => g.wiki).filter(Boolean))];
   let pages = null;

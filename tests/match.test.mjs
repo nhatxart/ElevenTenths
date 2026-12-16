@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalize, autoAliases, judge } from '../src/engine/match.mjs';
+import * as MATCH from '../src/engine/match.mjs';
 
 function mk(answer, extra = {}) {
   const wiki = extra.wiki;
@@ -370,4 +371,13 @@ test('autoAliases: a 3+ token name is also accepted without its first given name
   assert.ok(autoAliases('Pedro de la Rosa').includes('de la Rosa'));
   assert.ok(!autoAliases('Monaco Grand Prix').includes('Grand Prix'));
   assert.ok(!autoAliases('José Froilán González', null, { surname: false }).includes('Froilán González'));
+});
+
+test('nameShaped: people, not circuits, games, cars or studios', () => {
+  const { nameShaped } = MATCH;
+  for (const x of ['José Froilán González', 'Pedro de la Rosa', 'Nelson Piquet Jr.', 'Jean-Éric Vergne']) assert.ok(nameShaped(x), x);
+  for (const x of ['Circuit de la Sarthe', 'Gran Turismo Sport', 'Mercedes-AMG GT R', 'Slightly Mad Studios', 'Forza Motorsport 7', 'Silverstone'])
+    assert.ok(!nameShaped(x), x);
+  assert.ok(!autoAliases('Gran Turismo Sport').includes('Turismo Sport'));
+  assert.ok(!autoAliases('José Froilán González', null, { person: false }).includes('Froilán González'));
 });
