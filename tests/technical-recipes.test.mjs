@@ -165,3 +165,28 @@ test('tire/tyre spelling variants', () => {
   assert.equal(spellVariant('Snow tire'), 'Snow tyre');
   assert.equal(spellVariant('Disc brake'), undefined);
 });
+
+test('tyre type: motorsport tyres only, intermediates accepted (fixture snapshot)', async () => {
+  const r = await round('tech-tyre-type');
+  const wikis = r.answers.map((a) => a.wiki);
+  for (const w of ['Aircraft tire', 'Bicycle tire', 'Orange oil tires', 'Tubular tyre', 'Whitewall tire', 'Paddle tire']) assert.ok(!wikis.includes(w), w);
+  for (const w of ['Racing slick', 'Rain tyre', 'Radial tire', 'Cross ply tyre', 'Run-flat tire']) assert.ok(wikis.includes(w), w);
+  assert.ok(r.answers.length >= 8 && r.answers.length <= 12, `${r.answers.length} answers`);
+  for (const x of ['intermediate', 'inters', 'Intermediate tyre']) assert.equal(creditedWiki(r, x), 'Rain tyre', x);
+  assert.equal(creditedWiki(r, 'slick'), 'Racing slick');
+});
+
+test('piston layout: "rotary" (Wankel to most players) is not credited', async () => {
+  const r = await round('tech-piston-engine-layout');
+  assert.ok(!r.answers.some((a) => a.wiki === 'Rotary engine'));
+  for (const x of ['rotary', 'Rotary engine', 'wankel']) assert.equal(judge(r, x).ok, false, x);
+});
+
+test('difficulty balance: engineering recipes outnumber constructor/engine lists at every difficulty', () => {
+  const LISTS = new Set(['tech-f1-engine-manufacturer', 'tech-f1-engine-model', 'tech-f1-constructor-season-modern', 'tech-f1-constructor-season-classic']);
+  for (const d of ['easy', 'mid', 'deep']) {
+    const at = RECIPES.filter((r) => r.difficulty === d);
+    const lists = at.filter((r) => LISTS.has(r.id)).length;
+    assert.ok(at.length - lists > lists, `${d}: ${at.length - lists} engineering vs ${lists} lists`);
+  }
+});

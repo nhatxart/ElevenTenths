@@ -1,20 +1,78 @@
 // Studios (developers) of racing video games.
-import { toAnswers, SIM_TITLES, wp } from './_helpers.mjs';
+import { addShortAliases, ARCADE_DENY, NOT_ARCADE, SIM_TAG, simCategoryItems, wp } from './_helpers.mjs';
 
-async function studios(src, gameFilter, minSitelinks) {
-  const rows = await src.sparql(`SELECT DISTINCT ?article ?sl WHERE {
-    ${gameFilter}
-    ?g wdt:P31/wdt:P279* wd:Q7889 ; wdt:P178 ?dev ; wikibase:sitelinks ?gsl . FILTER(?gsl >= ${minSitelinks})
-    FILTER NOT EXISTS { ?dev wdt:P31 wd:Q5 }
-    ?article schema:about ?dev ; schema:isPartOf <https://en.wikipedia.org/> .
-    ?dev wikibase:sitelinks ?sl .
-  } LIMIT 590`);
-  // Not studios: a person, and a slang-word article wrongly linked to a lighting maker.
-  // Popularity from sitelinks: avoids hundreds of pageview lookups for ~400 studios.
-  return toAnswers(rows, src).map((x) => ({ ...x, popularity: x.sitelinks })).filter((a) => !['Bill Gates', 'Hella', 'Neil Konzen'].includes(a.answer));
+// Not studios: a person, and a slang-word article wrongly linked to a lighting maker.
+const NOT_STUDIOS = new Set(['Bill Gates', 'Hella', 'Hella (disambiguation)', 'Neil Konzen']);
+const LABEL = 'OPTIONAL { ?dev rdfs:label ?label . FILTER(LANG(?label) = "en") }';
+
+// Rows (?dev ?sl, optional ?article ?label) -> RawAnswer[]. A studio without an English
+// Wikipedia article (Reiza Studios, SimBin) is kept under its English label, with no wiki
+// page: it is still a valid answer, it just cannot be the gem. Popularity from sitelinks
+// avoids hundreds of pageview lookups.
+function toStudios(rows, src) {
+  const out = [];
+  for (const r of rows) {
+    const wiki = r.article ? src.wiki.titleFromUrl(r.article.value) : undefined;
+    const label = r.label?.value;
+    const name = wiki ? wiki.replace(/ \(.*\)$/, '') : label;
+    if (!name || NOT_STUDIOS.has(name) || NOT_STUDIOS.has(wiki)) continue;
+    const sitelinks = Number(r.sl.value);
+    out.push({ answer: name, aliases: [label ?? name, ...(wiki ? [wiki] : [])].filter((x) => x !== name), ...(wiki ? { wiki } : {}), sitelinks, popularity: sitelinks, dev: r.dev?.value });
+  }
+  return out;
 }
 
-const simTitles = SIM_TITLES.map((t) => wp(t)).join(' ');
+async function racingStudios(src) {
+  const rows = await src.sparql(`SELECT DISTINCT ?dev ?article ?sl ?label WHERE {
+    ?g wdt:P136/wdt:P279* wd:Q860750 .
+    ?g wdt:P31/wdt:P279* wd:Q7889 ; wdt:P178 ?dev .
+    FILTER NOT EXISTS { ?dev wdt:P31 wd:Q5 }
+    ?article schema:about ?dev ; schema:isPartOf <https://en.wikipedia.org/> .
+    ?dev wikibase:sitelinks ?sl . ${LABEL}
+  } LIMIT 590`);
+  return addShortAliases(toStudios(rows, src).map(({ dev, ...a }) => a));
+}
+
+// A sim racing studio: a developer credited (Wikidata P178) on a non-arcade sim racing game
+// (sim racing tag, or a page in Wikipedia's "Racing simulators" category) that is also a
+// racing specialist. Publishers and porting houses credited as developers (Sega, Electronic
+// Arts, Konami, Feral Interactive) are filtered structurally: a studio qualifies when racing
+// games are at least half of the video games it developed, or when it developed at least
+// MIN_SIMS sim racing games (MicroProse, for Geoff Crammond's Grand Prix series).
+export const MIN_SIMS = 3;
+export const RACING_SHARE = 0.5;
+export const isSimStudio = ({ sims, racing, all }) => sims >= MIN_SIMS || (all > 0 && racing / all >= RACING_SHARE);
+
+const qid = (uri) => `wd:${uri.replace(/^.*\//, '')}`;
+
+async function simStudios(src) {
+  // The sim game items, vetted (video game, not arcade) by each source, joined in JS: one
+  // UNION query over the genre tag and a VALUES list times out on WDQS.
+  const [tagged, named] = await Promise.all([
+    src.sparql(`SELECT DISTINCT ?item WHERE { ${SIM_TAG} ?item wdt:P31/wdt:P279* wd:Q7889 . ${NOT_ARCADE()}
+      FILTER NOT EXISTS { VALUES ?deny { ${ARCADE_DENY.map(wp).join(' ')} } ?deny schema:about ?item . } }`),
+    simCategoryItems(src),
+  ]);
+  const items = [...new Set([...tagged.map((r) => r.item.value), ...named])];
+  if (!items.length) return [];
+  const rows = await src.sparql(`SELECT ?dev ?article ?sl ?label (COUNT(DISTINCT ?item) AS ?sims) WHERE {
+    VALUES ?item { ${items.map(qid).join(' ')} }
+    ?item wdt:P178 ?dev .
+    FILTER NOT EXISTS { ?dev wdt:P31 wd:Q5 }
+    OPTIONAL { ?article schema:about ?dev ; schema:isPartOf <https://en.wikipedia.org/> . }
+    ?dev wikibase:sitelinks ?sl . ${LABEL}
+  } GROUP BY ?dev ?article ?sl ?label`);
+  const devs = [...new Set(rows.map((r) => r.dev.value))];
+  if (!devs.length) return [];
+  const counts = await src.sparql(`SELECT ?dev (COUNT(DISTINCT ?g) AS ?all) (COUNT(DISTINCT ?r) AS ?racing) WHERE {
+    VALUES ?dev { ${devs.map(qid).join(' ')} }
+    ?g wdt:P178 ?dev ; wdt:P31/wdt:P279* wd:Q7889 .
+    OPTIONAL { ?g wdt:P136/wdt:P279* wd:Q860750 . BIND(?g AS ?r) }
+  } GROUP BY ?dev`);
+  const stat = new Map(counts.map((c) => [c.dev.value, { all: Number(c.all.value), racing: Number(c.racing.value) }]));
+  const keep = rows.filter((r) => isSimStudio({ sims: Number(r.sims.value), ...(stat.get(r.dev.value) ?? { all: 0, racing: 0 }) }));
+  return addShortAliases(toStudios(keep, src).map(({ dev, ...a }) => a));
+}
 
 export default [
   {
@@ -22,19 +80,13 @@ export default [
     params: () => ({}),
     prompt: () => 'Name a studio that has developed a racing video game',
     explain: () => 'Every developer credited (Wikidata) on a racing video game, with an English Wikipedia article.',
-    resolve: (p, src) => studios(src, '?g wdt:P136/wdt:P279* wd:Q860750 .', 0),
+    resolve: (p, src) => racingStudios(src),
   },
   {
     id: 'sim-racing-studio-sim-racing', group: 'sim-racing', series: 'Sim racing', difficulty: 'deep',
     params: () => ({}),
     prompt: () => 'Name a studio that has developed a sim racing video game',
-    explain: () => 'Developers of games tagged sim racing in Wikidata, plus well-known sims looked up by Wikipedia title.',
-    async resolve(p, src) {
-      const parts = await Promise.all([
-        studios(src, '?g wdt:P136 wd:Q1417032 .', 0),
-        studios(src, `VALUES ?art { ${simTitles} } ?art schema:about ?g .`, 0),
-      ]);
-      return parts.flat();
-    },
+    explain: () => `Racing-specialist developers (racing games at least half their output, or ${MIN_SIMS}+ sims) of non-arcade games tagged sim racing in Wikidata or listed in Wikipedia's "Racing simulators" category.`,
+    resolve: (p, src) => simStudios(src),
   },
 ];

@@ -15,3 +15,9 @@ export default [
   f1EngineManufacturer, pistonEngineLayout, safetyDevice, aeroDevice, vehicleDynamics, brakingTerm,
   tyreType, suspensionTerm, f1EngineModel, constructorModern, constructorClassic,
 ];
+
+// Difficulty balance (beta fix wave): within the group, engineering recipes outnumber the
+// constructor and engine lists at every difficulty.
+//   easy: piston layout, safety device            vs F1 engine manufacturer
+//   mid:  braking, tyre type, vehicle dynamics    vs F1 constructors (modern), F1 engine model
+//   deep: suspension, aero device                 vs F1 constructors (classic)

@@ -1,33 +1,37 @@
 // Racing video games filtered by series / publisher / developer / platform / genre / year.
 // All answers: Wikidata video games with genre racing video game (or a subgenre) and an
 // English Wikipedia article.
-import { games, gamesFirstReleasedBetween, gamesByTitle, SIM_TITLES, wp } from './_helpers.mjs';
+import { games, gamesFirstReleasedBetween, simGames, wp } from './_helpers.mjs';
 
 const RACING = '?item wdt:P136/wdt:P279* wd:Q860750 .';
 const mk = (o) => ({ group: 'sim-racing', ...o });
 
 // Series by Wikidata "part of the series" (P179). For Gran Turismo that item is incomplete
-// (misses GT7) and also holds Tourist Trophy and the Concept editions, which are excluded.
+// (misses GT7), so racing games whose English Wikipedia title starts with "Gran Turismo" are
+// added (a keyword filter, not a title list); Tourist Trophy and the Concept editions are
+// excluded as spin-offs.
 const SERIES = [
   { name: 'Need for Speed', q: 'Q55679' },
-  { name: 'Gran Turismo', q: 'Q652928', exclude: ['Tourist Trophy', 'Gran Turismo Concept', 'Gran Turismo HD Concept'], extraTitles: ['Gran Turismo 7', 'Gran Turismo 6', 'Gran Turismo Sport', 'Gran Turismo 5'] },
+  { name: 'Gran Turismo', q: 'Q652928', titlePrefix: 'Gran Turismo', exclude: ['Tourist Trophy', 'Gran Turismo Concept', 'Gran Turismo HD Concept'] },
   { name: 'Ridge Racer', q: 'Q389781' },
   { name: 'Test Drive', q: 'Q1339152' },
   { name: 'Codemasters/EA F1', q: 'Q1437614' },
+  { name: 'Colin McRae Rally and Dirt', q: 'Q1868782' },
 ];
+// Series with 10-12 articled racing games (Wikidata, 2026-12-16).
 const MINOR_SERIES = [
   { name: 'Asphalt', q: 'Q736972' },
   { name: 'F-Zero', q: 'Q6720878' },
   { name: 'Top Gear', q: 'Q3993398' },
+  { name: 'Wipeout', q: 'Q1416204' },
+  { name: 'MotoGP', q: 'Q21190191' },
+  { name: 'Hot Wheels', q: 'Q108371023' },
 ];
-async function seriesGames(p, src) {
-  // Wikidata's Gran Turismo series item is incomplete (misses GT7); top up by Wikipedia title.
-  const [main, extra] = await Promise.all([
-    games(src, `${RACING} ?item wdt:P179 wd:${p.q} .`, { exclude: p.exclude }),
-    p.extraTitles ? gamesByTitle(src, p.extraTitles) : [],
-  ]);
-  return [...main, ...extra];
+function seriesFilter(p) {
+  if (!p.titlePrefix) return `${RACING} ?item wdt:P179 wd:${p.q} .`;
+  return `${RACING} { ?item wdt:P179 wd:${p.q} . } UNION { ?ta schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?tn . FILTER(STRSTARTS(?tn, ${JSON.stringify(p.titlePrefix)})) }`;
 }
+const seriesGames = (p, src) => games(src, seriesFilter(p), { exclude: p.exclude });
 
 const PUBLISHERS = [
   { name: 'Electronic Arts', t: 'Electronic_Arts' },
@@ -56,6 +60,8 @@ const GENRES = [
   { prompt: 'Name a kart racing game', filter: '?item wdt:P136/wdt:P279* wd:Q18759108 .', what: 'kart racing games' },
   // Arcade classics (Out Run, Daytona USA, Sega Rally, Ridge Racer) are tagged racing + arcade cabinet.
   { prompt: 'Name a racing video game released in arcades', filter: `${RACING} ?item wdt:P400 wd:Q192851 .`, what: 'racing games released on arcade machines' },
+  // Off-road, motocross and supercross subgenres together (about 15 articled games).
+  { prompt: 'Name an off-road racing video game (rally raid, trucks, motocross...)', filter: '{ ?item wdt:P136/wdt:P279* wd:Q73476571 . } UNION { ?item wdt:P136/wdt:P279* wd:Q109942850 . } UNION { ?item wdt:P136/wdt:P279* wd:Q111306718 . }', what: 'off-road, motocross and supercross racing games' },
 ];
 // Half-decades keep every range under about 400 games, so no arbitrary cut is needed.
 const PERIODS = [
@@ -69,7 +75,7 @@ export default [
     id: 'sim-racing-game-in-series', series: 'Racing games', difficulty: 'easy',
     params: (rng) => rng.pick(SERIES),
     prompt: (p) => `Name a video game in the ${p.name} series`,
-    explain: (p) => `Racing video games in the ${p.name} series (Wikidata series property; Gran Turismo topped up by title, spin-offs excluded).`,
+    explain: (p) => `Racing video games in the ${p.name} series (Wikidata series property; Gran Turismo also by title prefix, spin-offs excluded).`,
     resolve: (p, src) => seriesGames(p, src),
   }),
   mk({
@@ -111,11 +117,8 @@ export default [
     id: 'sim-racing-game-sim-racing', series: 'Sim racing', difficulty: 'deep',
     params: () => ({}),
     prompt: () => 'Name a sim racing video game',
-    explain: () => 'Games Wikidata tags as sim racing, plus well-known sims (rFactor, Project CARS, Assetto Corsa, GT6/GT7...) looked up by Wikipedia title.',
-    async resolve(p, src) {
-      const [tagged, named] = await Promise.all([games(src, '?item wdt:P136 wd:Q1417032 .'), gamesByTitle(src, SIM_TITLES)]);
-      return [...tagged, ...named];
-    },
+    explain: () => 'Games Wikidata tags as sim racing plus video games in Wikipedia\'s "Racing simulators" category; arcade releases excluded.',
+    resolve: (p, src) => simGames(src),
   }),
   mk({
     id: 'sim-racing-game-minor-series', series: 'Racing games', difficulty: 'deep',

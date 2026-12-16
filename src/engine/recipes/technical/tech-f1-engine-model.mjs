@@ -62,7 +62,8 @@ export default {
   id: 'tech-f1-engine-model',
   group: 'technical',
   series: 'F1',
-  difficulty: 'deep',
+  // mid (was deep): see the difficulty balance note in index.mjs.
+  difficulty: 'mid',
   surnameAliases: false,
   params: () => ({}),
   prompt: () => 'Name an engine family or model that has powered Formula One cars',
