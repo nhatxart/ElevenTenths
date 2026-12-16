@@ -2,6 +2,8 @@
 // membership, plus the "By season" tables of the class champion lists (so brand-new champions
 // are picked up even before the category is updated). Wikidata's motorcycle rider/season
 // modelling is too sparse to use (P1346 on seasons lists the top three, not the champion).
+import { nicknameAliases } from '../gt-touring/_helpers.mjs';
+
 const NICKNAMES = {
   'Valentino Rossi': ['The Doctor', 'Doctor', 'Vale'],
   'Nicky Hayden': ['Kentucky Kid'],
@@ -33,6 +35,7 @@ const PARTICLE_SURNAME = /\s((?:da|de|del|della|dalla|di|dos|van|von|le|la)(?:\s
 export function toRider(title) {
   let answer = bare(title).replace(/,\s*\d+(?:st|nd|rd|th)\s+Baronet$/i, '').replace(/^Sir\s+/i, '');
   const aliases = NICKNAMES[answer] ? [...NICKNAMES[answer]] : [];
+  aliases.push(...nicknameAliases(answer)); // "Mike Hailwood" <-> "Michael Hailwood"
   const m = PARTICLE_SURNAME.exec(answer);
   if (m) aliases.push(m[1]);
   return { answer, aliases, wiki: title };

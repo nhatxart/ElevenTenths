@@ -150,3 +150,31 @@ test('pageWinners throws when the page parse finds too little (no silent fallbac
   const ok = await pageWinners(pageSrc(podium), 'Fixture Podium 3', { min: 1, earliest: 1975 });
   assert.equal(ok[0].answer, 'Sandro Munari');
 });
+
+test('parseColumnItems with firstOnly keeps the main car of each season', async () => {
+  const { parseColumnItems } = await import('../src/engine/recipes/rally/_helpers.mjs');
+  const a = (t) => `<a href="/wiki/${t.replace(/ /g, '_')}">${t}</a>`;
+  const html = `<table><tr><th>Season</th><th>Driver</th><th>Car</th></tr>
+    <tr><td>1984</td><td>Stig Blomqvist</td><td>${a('Audi Quattro A2')}<br>${a('Audi Sport Quattro S1')}</td></tr>
+    <tr><td>1988</td><td>Miki Biasion</td><td>${a('Lancia Delta HF 4WD')}<br>${a('Lancia Delta HF Integrale')}</td></tr>
+    <tr><td>1989</td><td>Miki Biasion</td><td>${a('Lancia Delta HF Integrale')}</td></tr></table>`;
+  const all = parseColumnItems(html, 'P', /Season/, /^Car$/, { min: 1 }).map((x) => x.title);
+  assert.ok(all.includes('Audi Sport Quattro S1'));
+  const first = parseColumnItems(html, 'P', /Season/, /^Car$/, { min: 1, firstOnly: true }).map((x) => x.title);
+  assert.deepEqual(first, ['Audi Quattro A2', 'Lancia Delta HF 4WD', 'Lancia Delta HF Integrale']);
+});
+
+test('rally car aliases drop inner spec tokens: Delta Integrale', async () => {
+  const { carAliases } = await import('../src/engine/recipes/rally/_helpers.mjs');
+  const al = carAliases('Lancia Delta HF Integrale');
+  assert.ok(al.includes('Lancia Delta Integrale') && al.includes('Delta Integrale'));
+});
+
+test('Group B road-car members show their Group B name', async () => {
+  const { default: r } = await import('../src/engine/recipes/rally/rally-group-b-car.mjs');
+  const out = await r.resolve({}, { wiki: { categoryMembers: async () => ['Group B', 'Peugeot 205', 'Lancia Delta S4', 'Austin Metro'] } });
+  const p = out.find((a) => a.wiki === 'Peugeot 205');
+  assert.equal(p.answer, 'Peugeot 205 T16');
+  assert.ok(p.aliases.includes('Peugeot 205') && !p.aliases.includes('Peugeot 205 T16'));
+  assert.deepEqual(out.map((a) => a.answer), ['Peugeot 205 T16', 'Lancia Delta S4', 'MG Metro 6R4']);
+});

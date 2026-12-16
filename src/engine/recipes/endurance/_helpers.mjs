@@ -3,6 +3,8 @@
 // the MWAPI "Generator" service, which lets one SPARQL call combine
 // "is in Category:X" with Wikidata attributes (nationality, occupation, ...).
 
+import { nicknameAliases } from '../gt-touring/_helpers.mjs';
+
 const ENWIKI = '<https://en.wikipedia.org/>';
 
 // Wikidata country items, including the historic states that drivers' P27 can point to.
@@ -52,8 +54,11 @@ const rowsToAnswers = (src, rows, stripTitles) => {
     const title = src.wiki.titleFromUrl(r.article.value);
     if (stripTitles.test(title) || seen.has(title)) continue;
     seen.add(title);
+    const answer = title.replace(/ \([^)]*\)$/, '');
+    const nick = nicknameAliases(answer);
     out.push({
-      answer: title.replace(/ \([^)]*\)$/, ''),
+      answer,
+      ...(nick.length ? { aliases: nick } : {}),
       wiki: title,
       sitelinks: Number(r.sitelinks?.value) || undefined,
     });
@@ -78,9 +83,17 @@ ${cats.map(catBlock).join('\n')}
 // Country: country for sport (P1532) when the driver has one, else citizenship (P27); P27 alone
 // misses 5-10% of drivers. P1532 wins because it is the racing licence: Jochen Rindt (P27
 // Germany, P1532 Austria) and Paul Frere (P27 Belgium and France, P1532 Belgium) were in the
-// German and French sets while both properties counted.
-export const countryValues = (c) =>
-  `VALUES ?country { ${c.qids.map((q) => `wd:${q}`).join(' ')} } { ?item wdt:P1532 ?country. } UNION { ?item wdt:P27 ?country. FILTER NOT EXISTS { ?item wdt:P1532 [] } }`;
+// German and French sets while both properties counted. Best-rank statements only (wdt:).
+// Several P1532 values with one outside the asked country (André Lotterer: Germany and Japan,
+// from his Japanese racing years) are settled by P27: the driver counts only where P27 agrees.
+export const countryValues = (c) => {
+  const vals = c.qids.map((q) => `wd:${q}`).join(' ');
+  const list = c.qids.map((q) => `wd:${q}`).join(', ');
+  return `VALUES ?country { ${vals} }
+  { ?item wdt:P1532 ?country. FILTER NOT EXISTS { ?item wdt:P1532 ?otherSport. FILTER(?otherSport NOT IN (${list})) } }
+  UNION { ?item wdt:P1532 ?country; wdt:P27 ?citizen. FILTER(?citizen IN (${list})) }
+  UNION { ?item wdt:P27 ?country. FILTER NOT EXISTS { ?item wdt:P1532 [] } }`;
+};
 export const pick = (names) => (rng) => COUNTRIES[rng.pick(names)];
 // Formula One driver: occupation P106, or a Formula 1 Fandom wiki page (P6262 "f1:...").
 // Wikidata's occupation alone misses Alonso, Kubica, de Vries, Hulkenberg and others.
@@ -149,8 +162,10 @@ const MAKES = ['Aston Martin', 'Alfa Romeo', 'Audi', 'BMW', 'Bentley', 'Cadillac
   'Honda', 'Jaguar', 'Lamborghini', 'Lexus', 'Lotus', 'Maserati', 'Mazda', 'McLaren', 'Mercedes', 'Nissan', 'Peugeot', 'Porsche',
   'Renault', 'Toyota', 'Alpine', 'Acura', 'Matra', 'Talbot', 'Volkswagen'];
 // Works teams whose name does not contain the make (team -> make it raced for).
+// Team Kunimitsu raced the Honda NSX at Le Mans (1994-96); Iron Lynx ran Lamborghini's SC63 works entry.
+// Bentley has no team page in either category (verified 2026-12-16), so "Bentley" stays unmatched.
 const TEAM_MAKE = { nismo: 'Nissan', mazdaspeed: 'Mazda', 'af corse': 'Ferrari', signatech: 'Alpine', 'joest racing': 'Audi',
-  'chip ganassi racing': ['Ford', 'Cadillac'], 'corvette racing': 'Chevrolet' };
+  'chip ganassi racing': ['Ford', 'Cadillac'], 'corvette racing': 'Chevrolet', 'team kunimitsu': 'Honda', 'iron lynx': 'Lamborghini' };
 export function teamAliases(name) {
   const out = new Set();
   let t = name.replace(/ in motorsport$/i, '').trim();
@@ -178,8 +193,14 @@ export function teamAliases(name) {
   for (const m of [].concat(mapped ?? [])) out.add(m);
   return [...out].filter((x) => x.length >= 3 && x !== name && !TEAM_NOISE.test(x));
 }
+// "Porsche in motorsport" is the article about the make's racing, not a team name: the answer
+// shows the make, and the article title stays an alias.
 export const withTeamAliases = (answers) =>
-  answers.map((a) => ({ ...a, aliases: [...new Set([...(a.aliases ?? []), ...teamAliases(a.answer)])] }));
+  answers.map((a) => {
+    const answer = a.answer.replace(/ in motorsport$/i, '').trim();
+    const aliases = [...(a.aliases ?? []), ...(answer !== a.answer ? [a.answer] : []), ...teamAliases(a.answer)];
+    return { ...a, answer, aliases: [...new Set(aliases)].filter((x) => x !== answer) };
+  });
 
 /** Aliases for car models: drop noise tokens (Hybrid, LMH, SCG ...) and add the bare model code. */
 const CLASS_NOISE = new Set(['hybrid', 'lmh', 'lmdh', 'lmh-c', 'amr-lmh', 'lmp1', 'lmp2', 'gtp']);

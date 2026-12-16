@@ -57,3 +57,22 @@ test('car aliases', () => {
   assert.ok(carAliases('Aston Martin Valkyrie AMR-LMH').includes('Valkyrie'));
   assert.ok(carAliases('Glickenhaus SCG 007 LMH').includes('Glickenhaus SCG 007'));
 });
+
+test('"X in motorsport" shows the make; Kunimitsu and Iron Lynx answer to their makes', async () => {
+  const { withTeamAliases } = await import('../src/engine/recipes/endurance/_helpers.mjs');
+  const [p] = withTeamAliases([{ answer: 'Porsche in motorsport', wiki: 'Porsche in motorsport' }]);
+  assert.equal(p.answer, 'Porsche');
+  assert.ok(p.aliases.includes('Porsche in motorsport'));
+  assert.ok(!p.aliases.includes('Porsche'));
+  assert.ok(teamAliases('Team Kunimitsu').includes('Honda'));
+  assert.ok(teamAliases('Iron Lynx').includes('Lamborghini'));
+});
+
+test('countryValues: P1532 decides, several P1532 values are settled by P27', async () => {
+  const { countryValues, COUNTRIES } = await import('../src/engine/recipes/endurance/_helpers.mjs');
+  const q = countryValues(COUNTRIES.Japanese);
+  assert.match(q, /FILTER NOT EXISTS \{ \?item wdt:P1532 \?otherSport\. FILTER\(\?otherSport NOT IN \(wd:Q17\)\) \}/);
+  assert.match(q, /wdt:P1532 \?country; wdt:P27 \?citizen\. FILTER\(\?citizen IN \(wd:Q17\)\)/);
+  assert.match(q, /\?item wdt:P27 \?country\. FILTER NOT EXISTS \{ \?item wdt:P1532 \[\] \}/);
+  assert.ok(!/p:P|ps:P/.test(q), 'best-rank (truthy) statements only');
+});

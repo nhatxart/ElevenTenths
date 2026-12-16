@@ -18,7 +18,7 @@ export default [
     difficulty: 'deep',
     params: pick(['British', 'French', 'Italian', 'American', 'German', 'Brazilian', 'Spanish', 'Japanese']),
     prompt: (p) => `Name ${/^[AEIOU]/.test(p.adj) ? 'an' : 'a'} ${p.adj} driver who has raced in the European Le Mans Series`,
-    explain: (p) => `ELMS drivers (Wikipedia category) with ${p.adj} citizenship on Wikidata.`,
+    explain: (p) => `ELMS drivers (Wikipedia category) with ${p.adj} country for sport (or citizenship) on Wikidata.`,
     resolve: (p, src) => categoryAnswers(src, ['European Le Mans Series drivers'], { where: countryValues(p) }),
   },
   {
@@ -28,7 +28,7 @@ export default [
     difficulty: 'deep',
     params: pick(['British', 'French', 'Italian', 'German']),
     prompt: (p) => `Name ${/^[AEIOU]/.test(p.adj) ? 'an' : 'a'} ${p.adj} driver who has raced in the 24 Hours of Daytona`,
-    explain: (p) => `Daytona 24 drivers (Wikipedia category) with ${p.adj} citizenship on Wikidata.`,
+    explain: (p) => `Daytona 24 drivers (Wikipedia category) with ${p.adj} country for sport (or citizenship) on Wikidata.`,
     resolve: (p, src) => categoryAnswers(src, ['24 Hours of Daytona drivers'], { where: countryValues(p) }),
   },
   {
@@ -38,7 +38,7 @@ export default [
     difficulty: 'deep',
     params: pick(['British', 'French', 'Italian', 'German']),
     prompt: (p) => `Name ${/^[AEIOU]/.test(p.adj) ? 'an' : 'a'} ${p.adj} driver who has raced in the 12 Hours of Sebring`,
-    explain: (p) => `Sebring 12 drivers (Wikipedia category) with ${p.adj} citizenship on Wikidata.`,
+    explain: (p) => `Sebring 12 drivers (Wikipedia category) with ${p.adj} country for sport (or citizenship) on Wikidata.`,
     resolve: (p, src) => categoryAnswers(src, ['12 Hours of Sebring drivers'], { where: countryValues(p) }),
   },
 ];

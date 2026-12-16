@@ -9,6 +9,14 @@ const DROP = new Set([
 const RENAME = new Map([
   ['Austin Metro', { answer: 'MG Metro 6R4', wiki: 'MG Metro 6R4' }],
 ]);
+// Members that are road-car articles. Their Group B versions have no page of their own (the
+// titles below redirect to a section of the road car, checked 2026-12-16), so the answer keeps
+// the road-car page but shows the Group B name; the road-car name stays an alias.
+const DISPLAY = new Map([
+  ['Peugeot 205', 'Peugeot 205 T16'],
+  ['Opel Manta', 'Opel Manta 400'],
+  ['Porsche 911', 'Porsche 911 SC RS'],
+]);
 const ALIASES = {
   'Audi Quattro': ['Audi Sport Quattro', 'Audi Sport Quattro S1', 'Sport Quattro', 'Sport Quattro S1', 'Quattro S1', 'Quattro A2', 'Audi Quattro A2', 'Audi Quattro A1', 'Audi Sport Quattro S1 E2', 'Ur-Quattro'],
   'MG Metro 6R4': ['Metro 6R4', 'Austin Metro 6R4', 'Rover Metro 6R4', '6R4', 'MG Metro'],
@@ -45,6 +53,10 @@ export default {
     return titles
       .filter((t) => !DROP.has(t))
       .map((t) => RENAME.get(t) ?? { answer: t, wiki: t })
-      .map((a) => ({ ...a, aliases: ALIASES[a.answer] ?? [] }));
+      .map((a) => {
+        const shown = DISPLAY.get(a.answer);
+        const aliases = [...(ALIASES[a.answer] ?? []), ...(shown ? [a.answer] : [])].filter((x) => x !== (shown ?? a.answer));
+        return { ...a, answer: shown ?? a.answer, aliases };
+      });
   },
 };

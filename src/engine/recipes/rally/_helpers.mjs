@@ -1,4 +1,5 @@
 // Shared helpers for rally recipes.
+import { nicknameAliases } from '../gt-touring/_helpers.mjs';
 //
 // Two sources are combined:
 // - Wikidata rally editions: instance of Q101246533 (rally edition), event via P3450
@@ -33,6 +34,7 @@ export function nameAliases(answer) {
     if (last.replace(/[^\p{L}]/gu, '').length >= 3) out.push(last);
     const prev = parts[parts.length - 2];
     if (parts.length > 2 && PARTICLES.has(prev.toLowerCase())) out.push(`${prev} ${last}`);
+    out.push(...nicknameAliases(core)); // "Bob Neyret" <-> "Robert Neyret"
   }
   return [...new Set(out)].filter((a) => a !== answer && !/^(sr|jr|snr|jnr|ii|iii)\.?$/i.test(a));
 }
@@ -282,9 +284,14 @@ export function applyCanonical(answers, canon) {
 }
 
 // All article links in one column of the first table whose header matches `header`
-// (e.g. the cars of the WRC champions table); unlinked cells give their text.
-export async function columnItems(src, page, header, col, { min = 8 } = {}) {
-  const html = await pageHtml(src, page);
+// (e.g. the cars of the WRC champions table); unlinked cells give their text. With
+// `firstOnly` only the first link of each cell counts: a champions table lists the car of
+// most of the season first and a mid-season switch after it (1984: "Audi Quattro A2,
+// Audi Sport Quattro S1"; the A2 won the title).
+export async function columnItems(src, page, header, col, { min = 8, firstOnly = false } = {}) {
+  return parseColumnItems(await pageHtml(src, page), page, header, col, { min, firstOnly });
+}
+export function parseColumnItems(html, page, header, col, { min = 8, firstOnly = false } = {}) {
   for (const t of html.match(/<table[\s\S]*?<\/table>/g) ?? []) {
     const grid = tableGrid(t);
     if (!grid.length || !header.test(grid[0].map((c) => c?.text ?? '').join(' | '))) continue;
@@ -298,7 +305,7 @@ export async function columnItems(src, page, header, col, { min = 8 } = {}) {
       const links = [...html2.matchAll(/<a href="\/wiki\/([^"#?]+)"[^>]*>([\s\S]*?)<\/a>/g)]
         .map((m) => { try { return { title: decodeURIComponent(m[1]).replace(/_/g, ' '), text: stripTags(m[2]) }; } catch { return null; } })
         .filter((l) => l && l.text && !NAMESPACE.test(l.title));
-      if (links.length) out.push(...links);
+      if (links.length) out.push(...(firstOnly ? links.slice(0, 1) : links));
       else if (cell.text && !BAD_TEXT.test(cell.text.replace(/\d/g, ''))) out.push({ text: cell.text });
     }
     if (out.length < min) throw new Error(`rally: only ${out.length} items in ${page} column ${col}`);
@@ -341,10 +348,15 @@ export async function rallyWinners(src, { qid, page, tables, beforeYear, fromYea
 // "Lancia Delta") and the same names without the make ("Delta"). Digit-only names
 // ("205") are never aliases.
 const CAR_TRIM = /^(HF|WRC|Rally1|S1|E2|A1|A2|16V|4WD|ST\d+|\d{4}|Integrale|Evolution|Turbo|T16|16|Abarth|GT-Four|Group|A|B|Twin-Cam|555|II|III|IV|V|VI|R|N|SC|RS|RS1800|RS1700T|400|4TC|Trophée)$/i;
+// Spec tokens inside a name that players leave out ("Lancia Delta HF Integrale" ->
+// "Lancia Delta Integrale").
+const CAR_MID = /^(HF|GR)$/;
 export function carAliases(name) {
   const base = baseName(name);
   const forms = [base];
-  if (/\sGR\s/.test(base)) forms.push(base.replace(/\sGR\s/, ' '));
+  const t0 = base.split(/\s+/);
+  const mid = t0.filter((t, i) => !(i > 0 && i < t0.length - 1 && CAR_MID.test(t)));
+  if (mid.length < t0.length) forms.push(mid.join(' '));
   for (const f of [...forms]) {
     const t = f.split(/\s+/);
     while (t.length > 2 && CAR_TRIM.test(t[t.length - 1])) { t.pop(); forms.push(t.join(' ')); }
