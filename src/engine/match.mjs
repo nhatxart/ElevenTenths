@@ -68,7 +68,13 @@ const SUBTITLE_RE = /^(.+?)(?::\s+|\s+[\u2013\u2014-]\s+)(.+)$/;
 const EDITION_RE = /^(a-spec|prologue|remastered|deluxe|gold|edition|ultimate|complete|special)/i;
 const ENDS_NUMBERED = /(?:\d|\b(?:[IVXLC]{2,}|[IVX]))$/;
 
-// opts.surname=false disables only the last-token alias (generic words such as "France" or "Engine").
+// Name-shaped words for the given-name alias: a capitalised word, or a lower-case particle.
+const NAME_WORD = /^\p{Lu}[\p{L}'’.-]*$/u;
+const PARTICLES = new Set(['de', 'da', 'di', 'do', 'dos', 'das', 'del', 'della', 'der', 'den', 'van', 'von', 'la', 'le', 'du', 'y']);
+const nameWord = (w) => NAME_WORD.test(w) && !GENERIC.has(normalize(w));
+
+// opts.surname=false disables the last-token alias (generic words such as "France" or
+// "Engine") and the given-name alias below, as both only make sense for people.
 export function autoAliases(answer, wiki, { surname = true } = {}) {
   const out = [];
   const base = stripParen(answer);
@@ -76,6 +82,12 @@ export function autoAliases(answer, wiki, { surname = true } = {}) {
   if (surname && tokens.length > 1) {
     const last = tokens[tokens.length - 1];
     if (last.length >= 4 && !isGenericPhrase(last)) out.push(last);
+  }
+  // A person's name of 3+ words without the first given name ("José Froilán González" ->
+  // "Froilán González"). Never a single word: that is the surname alias's job.
+  if (surname && tokens.length >= 3 && nameWord(tokens[0])) {
+    const rest = tokens.slice(1);
+    if (rest.every((w) => PARTICLES.has(w) || nameWord(w)) && rest.some((w) => !PARTICLES.has(w))) out.push(rest.join(' '));
   }
   const okAlias = (r) => normalize(r).length >= 4 && !isGenericPhrase(r);
   const addStripped = (from) => {

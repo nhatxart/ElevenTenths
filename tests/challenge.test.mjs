@@ -650,3 +650,15 @@ test('recipe surnameAliases:false drops the last-token auto alias only', async (
   assert.ok(al(on).includes('Verstappen'));
   assert.ok(!al(off).includes('Verstappen'));
 });
+
+test('"X Sr" / "X Snr" reach a plain "X" unless the round also has "X Jr"', async () => {
+  const src = fakeSrc();
+  const out = await resolveCandidate(one([{ answer: 'Dale Earnhardt', wiki: 'Dale Earnhardt' }, { answer: 'Nelson Piquet', wiki: 'Nelson Piquet' },
+    { answer: 'Nelson Piquet Jr.', wiki: 'Nelson Piquet Jr.' }, ...answers(8)]), src);
+  const r = { answers: out.answers };
+  assert.equal(judge(r, 'Dale Earnhardt Sr').answer.answer, 'Dale Earnhardt');
+  assert.equal(judge(r, 'Dale Earnhardt Snr.').answer.answer, 'Dale Earnhardt');
+  assert.equal(judge(r, 'Dale Earnhardt Jr').ok, false);
+  assert.notEqual(judge(r, 'Nelson Piquet Sr').answer?.answer, 'Nelson Piquet');
+  assert.equal(judge(r, 'Nelson Piquet Jr').answer.answer, 'Nelson Piquet Jr.');
+});

@@ -278,12 +278,19 @@ function guardSrc(obj, signal) {
 // most popular answer. A shared MULTI-word auto alias ("Need for Speed") is dropped, whether the
 // other claimant got it from an auto alias, a recipe alias or its own name. Recipe aliases are
 // never dropped.
-// `surname === false` (recipe.surnameAliases === false) skips the last-token alias.
+// `surname === false` (recipe.surnameAliases === false) skips the last-token, given-name and "X Sr" aliases.
 function addAutoAliases(answers, surname = true) {
   const names = answers.map((a) => normalize(a.answer));
+  const nameSet = new Set(names);
   const autos = answers.map((a, i) => {
     const own = new Set([names[i], ...a.aliases.map(normalize)]);
-    return autoAliases(a.answer, a.wiki, { surname }).filter((x) => !own.has(normalize(x)));
+    const list = autoAliases(a.answer, a.wiki, { surname });
+    // "X Sr" / "X Snr" (same normalized form) for a plain "X", unless the round has "X Jr".
+    const plain = a.answer.trim();
+    if (surname && /\s/.test(plain) && !/\b(?:jr|jnr|sr|snr)\.?$/i.test(plain) && !nameSet.has(normalize(`${plain} Jr`))) {
+      list.push(`${plain} Sr`);
+    }
+    return list.filter((x) => !own.has(normalize(x)));
   });
   const claims = new Map();
   const claim = (k, i) => { if (k) claims.set(k, (claims.get(k) ?? new Set()).add(i)); };

@@ -354,3 +354,20 @@ test('a typed Jr / Sr is never dropped to reach the other generation', () => {
   rejects(one('Dale Earnhardt Jr.'), 'Dale Earnhardt Sr');
   accepts(one('Dale Earnhardt Jr.'), 'Dale Earnhart Jr', 'Dale Earnhardt Jr.');
 });
+
+test('autoAliases: a 3+ token name is also accepted without its first given name', () => {
+  const a = autoAliases('José Froilán González');
+  assert.ok(a.includes('Froilán González'));
+  accepts(one('José Froilán González'), 'Froilán González', 'José Froilán González');
+  accepts(one('José Froilán González'), 'Froilan Gonzalez', 'José Froilán González');
+  accepts(one('Juan Pablo Montoya'), 'Pablo Montoya', 'Juan Pablo Montoya');
+  // Never a single-token alias from this rule; two-token names are unchanged.
+  assert.deepEqual(autoAliases('Max Verstappen'), ['Verstappen']);
+  for (const x of autoAliases('Jean-Éric Vergne Junior')) assert.ok(/\s/.test(x) || x === 'Junior');
+  // Not for non-name answers: digits, generic remainders, or surname:false recipes.
+  assert.ok(!autoAliases('Gran Turismo 7 Prologue').includes('Turismo 7 Prologue'));
+  assert.ok(!autoAliases('Red Bull Racing').includes('Bull Racing'));
+  assert.ok(autoAliases('Pedro de la Rosa').includes('de la Rosa'));
+  assert.ok(!autoAliases('Monaco Grand Prix').includes('Grand Prix'));
+  assert.ok(!autoAliases('José Froilán González', null, { surname: false }).includes('Froilán González'));
+});
