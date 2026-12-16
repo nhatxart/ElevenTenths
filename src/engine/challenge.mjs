@@ -63,26 +63,133 @@ function candidateFor(recipe, seed, slot) {
   }
 }
 
-export function planRounds(challenge, registry = RECIPES) {
-  const { seed, settings } = challenge;
-  const recipes = [...registry].filter((r) => r && typeof r.id === 'string').sort(byId);
-  const difficulties = settings.mix.flatMap((n, i) => Array(n).fill(DIFFS[i]));
-  const groups = makeRng(deriveSeed(seed, 'groups')).shuffle(settings.groups);
-  const allowed = new Set(settings.groups);
+// Dailies avoid recipes picked in the previous HISTORY_DAYS dailies. Each day's history is
+// computed from the dates alone (no network): the days of a CHAIN_DAYS block, aligned to the
+// Unix epoch, are planned in order, each with the real picks of the days before it. The
+// first day of a block uses the history-free picks of the days before it, so the work per
+// lap is bounded (at most HISTORY_DAYS + CHAIN_DAYS - 1 cheap day plans) and never recursive.
+export const HISTORY_DAYS = 5;
+const CHAIN_DAYS = 56;
+const DAY_MS = 86400000;
 
+const dayIndex = (date) => Math.floor(Date.parse(`${date}T00:00:00Z`) / DAY_MS);
+const dateOf = (i) => new Date(i * DAY_MS).toISOString().slice(0, 10);
+
+function sortedRecipes(registry) {
+  return [...registry].filter((r) => r && typeof r.id === 'string').sort(byId);
+}
+
+// Weighted pick; `items` must be in a fixed order. Non-positive weights are never picked
+// unless every weight is non-positive (then the pick is uniform).
+function weightedPick(rng, items, weight) {
+  const w = items.map((x) => Math.max(0, weight(x)));
+  const sum = w.reduce((a, b) => a + b, 0);
+  if (!(sum > 0)) return items[rng.int(items.length)];
+  let r = rng.next() * sum;
+  for (let i = 0; i < items.length; i++) {
+    if (w[i] <= 0) continue;
+    r -= w[i];
+    if (r < 0) return items[i];
+  }
+  return items[w.findLastIndex((x) => x > 0)];
+}
+
+// Group per slot. Custom laps: a seeded shuffle of the chosen groups. Dailies: slots take
+// groups in a seeded order, each group weighted by how many of its recipes of the slot's
+// difficulty are fresh (not in `recent`), so every recipe of a difficulty is about equally
+// likely, whatever the size of its group.
+function slotGroups(seed, settings, difficulties, recipes, recent) {
+  const rng = makeRng(deriveSeed(seed, 'groups'));
+  if (settings.kind !== 'daily') {
+    const groups = rng.shuffle(settings.groups);
+    return difficulties.map((_, slot) => groups[slot % groups.length]);
+  }
+  const count = (g, d, fresh) => recipes.filter((r) => r.group === g && r.difficulty === d && (!fresh || !recent.has(r.id))).length;
+  const out = new Array(difficulties.length);
+  let left = [...settings.groups];
+  for (const slot of rng.shuffle(difficulties.map((_, i) => i))) {
+    if (!left.length) left = [...settings.groups];
+    const d = difficulties[slot];
+    const fresh = left.some((g) => count(g, d, true) > 0);
+    const g = weightedPick(rng, left, (x) => count(x, d, fresh));
+    out[slot] = g;
+    left = left.filter((x) => x !== g);
+  }
+  return out;
+}
+
+// Recipe order per slot: the slot's group at the right difficulty, then other allowed groups
+// at the right difficulty, then the slot's group at another difficulty. The requested mix
+// thus outranks the group. Within each band, recipes in `recent` go last.
+function orderSlots(challenge, recipes, recent) {
+  const { seed, settings } = challenge;
+  const difficulties = settings.mix.flatMap((n, i) => Array(n).fill(DIFFS[i]));
+  const allowed = new Set(settings.groups);
+  const groups = slotGroups(seed, settings, difficulties, recipes, recent);
   return difficulties.map((difficulty, slot) => {
-    const group = groups[slot % groups.length];
-    const shuf = (list, tag) => makeRng(deriveSeed(seed, slot, tag)).shuffle(list);
+    const group = groups[slot];
+    const shuf = (list, tag) => {
+      const s = makeRng(deriveSeed(seed, slot, tag)).shuffle(list);
+      return recent.size ? [...s.filter((r) => !recent.has(r.id)), ...s.filter((r) => recent.has(r.id))] : s;
+    };
     const ordered = [
       ...shuf(recipes.filter((r) => r.group === group && r.difficulty === difficulty), 'same'),
-      ...shuf(recipes.filter((r) => r.group === group && r.difficulty !== difficulty), 'group'),
       ...shuf(recipes.filter((r) => r.group !== group && allowed.has(r.group) && r.difficulty === difficulty), 'other'),
+      ...shuf(recipes.filter((r) => r.group === group && r.difficulty !== difficulty), 'group'),
     ];
-    const seen = new Set();
+    return { slot, difficulty, group, ordered: [...new Set(ordered)] };
+  });
+}
+
+// The recipe id each slot of a lap tries first, after lower slots took theirs (as
+// resolveSlots does when every source answers).
+function firstPicks(challenge, recipes, recent) {
+  const taken = [];
+  for (const s of orderSlots(challenge, recipes, recent)) {
+    for (const r of s.ordered) {
+      if (taken.includes(r.id) || !candidateFor(r, challenge.seed, s.slot)) continue;
+      taken.push(r.id);
+      break;
+    }
+  }
+  return taken;
+}
+
+const pickCache = new WeakMap(); // registry -> Map(key -> ids)
+
+function dailyPicks(registry, recipes, idx, recent, key) {
+  let m = pickCache.get(registry);
+  if (!m) pickCache.set(registry, (m = new Map()));
+  if (m.has(key)) return m.get(key);
+  const ch = challengeFor({ date: dateOf(idx) });
+  const ids = ch ? firstPicks(ch, recipes, recent) : [];
+  if (m.size > 2000) m.clear();
+  m.set(key, ids);
+  return ids;
+}
+
+/** Recipe ids the previous `days` dailies picked first (see HISTORY_DAYS). */
+export function recentDailyRecipes(date, registry = RECIPES, days = HISTORY_DAYS) {
+  const idx = dayIndex(date);
+  if (!(days > 0) || !Number.isFinite(idx)) return new Set();
+  const recipes = sortedRecipes(registry);
+  const start = idx - (((idx % CHAIN_DAYS) + CHAIN_DAYS) % CHAIN_DAYS);
+  const hist = [];
+  for (let i = start - days; i < start; i++) hist.push(dailyPicks(registry, recipes, i, new Set(), `${i}|0`));
+  for (let i = start; i < idx; i++) {
+    const recent = new Set(hist.slice(-days).flat());
+    hist.push(dailyPicks(registry, recipes, i, recent, `${i}|${days}`));
+  }
+  return new Set(hist.slice(-days).flat());
+}
+
+export function planRounds(challenge, registry = RECIPES, { historyDays = HISTORY_DAYS } = {}) {
+  const { seed, settings } = challenge;
+  const recipes = sortedRecipes(registry);
+  const recent = settings.kind === 'daily' ? recentDailyRecipes(settings.date, registry, historyDays) : new Set();
+  return orderSlots(challenge, recipes, recent).map(({ slot, difficulty, group, ordered }) => {
     const candidates = [];
     for (const r of ordered) {
-      if (seen.has(r.id)) continue;
-      seen.add(r.id);
       const c = candidateFor(r, seed, slot);
       if (c) candidates.push(c);
     }

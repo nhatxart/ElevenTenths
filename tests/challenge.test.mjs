@@ -4,6 +4,7 @@ import {
   challengeFor, planRounds, resolveChallenge, resolveSlots, resolveCandidate, RedFlagError,
   lapTime, formatLap, shareText, encodeChallenge, TRACKS, GROUPS, TIERS, RECIPES, judge,
 } from '../src/engine/index.mjs';
+import { recentDailyRecipes } from '../src/engine/challenge.mjs';
 
 // ---------- fakes ----------
 const DIFFS = ['easy', 'mid', 'deep'];
@@ -88,7 +89,7 @@ test('plan order does not depend on registry order', () => {
 });
 
 test('slots are ordered easy→deep with distinct groups and matching first candidates', () => {
-  const plan = planRounds(challengeFor({ date: '2026-12-11' }), FULL);
+  const plan = planRounds(challengeFor({ date: '2026-12-11' }), FULL, { historyDays: 0 });
   assert.equal(plan.length, 7);
   assert.deepEqual(plan.map((s) => s.difficulty), ['easy', 'easy', 'mid', 'mid', 'mid', 'deep', 'deep']);
   assert.deepEqual(plan.map((s) => s.slot), [0, 1, 2, 3, 4, 5, 6]);
@@ -102,17 +103,103 @@ test('slots are ordered easy→deep with distinct groups and matching first cand
   }
 });
 
-test('candidate order: same group+difficulty, same group, then other groups same difficulty', () => {
-  const plan = planRounds(challengeFor({ date: '2026-12-11' }), FULL);
+test('candidate order: same group+difficulty, other groups same difficulty, then same group other difficulty', () => {
+  const plan = planRounds(challengeFor({ date: '2026-12-11' }), FULL, { historyDays: 0 });
   for (const s of plan) {
     const c = s.candidates.map((x) => x.recipe);
     const ids = c.map((r) => r.id);
     assert.equal(new Set(ids).size, ids.length, 'no duplicate ids');
     assert.ok(c.slice(0, 2).every((r) => r.group === s.group && r.difficulty === s.difficulty));
-    assert.ok(c.slice(2, 6).every((r) => r.group === s.group && r.difficulty !== s.difficulty));
-    assert.ok(c.slice(6).every((r) => r.group !== s.group && r.difficulty === s.difficulty));
+    assert.ok(c.slice(2, 16).every((r) => r.group !== s.group && r.difficulty === s.difficulty));
+    assert.ok(c.slice(16).every((r) => r.group === s.group && r.difficulty !== s.difficulty));
     assert.equal(c.length, 6 + 7 * 2);
   }
+});
+
+test('a custom mix is honoured: right difficulty from another group beats the wrong one from the slot group', () => {
+  // Every group lacks deep recipes except one: deep slots must still get deep recipes.
+  const reg = [
+    ...GROUPS.flatMap((g) => [mkRecipe(`${g}-easy`, g, 'easy'), mkRecipe(`${g}-mid`, g, 'mid')]),
+    ...['x', 'y', 'z', 'w'].map((k) => mkRecipe(`rally-deep-${k}`, 'rally', 'deep')),
+  ];
+  for (const seed of [1, 2, 3, 12345]) {
+    const ch = challengeFor({ code: encodeChallenge({ kind: 'custom', seed, groups: [...GROUPS], mix: [1, 2, 4], rounds: 7, timer: 25 }) });
+    const plan = planRounds(ch, reg);
+    const used = new Set();
+    const picks = plan.map((s) => {
+      const r = s.candidates.map((c) => c.recipe).find((x) => !used.has(x.id));
+      used.add(r.id);
+      return r.difficulty;
+    });
+    assert.deepEqual(picks, ['easy', 'mid', 'mid', 'deep', 'deep', 'deep', 'deep']);
+  }
+});
+
+test('substitution keeps the difficulty: a failing slot-group recipe falls to another group at the same difficulty', async () => {
+  const reg = [
+    mkRecipe('ow-deep', 'open-wheel', 'deep', async () => answers(2)),
+    ...['open-wheel', 'rally', 'endurance'].map((g) => mkRecipe(`${g}-easy`, g, 'easy')),
+    mkRecipe('rally-deep', 'rally', 'deep'),
+    mkRecipe('endurance-deep', 'endurance', 'deep'),
+  ];
+  let checked = 0;
+  for (let seed = 1; seed < 20; seed++) {
+    const ch = challengeFor({ code: encodeChallenge({ kind: 'custom', seed, groups: ['open-wheel', 'rally', 'endurance'], mix: [1, 0, 2], rounds: 3, timer: 25 }) });
+    const plan = planRounds(ch, reg);
+    if (plan[0].group === 'open-wheel') continue; // want open-wheel on a deep slot
+    checked++;
+    const res = await resolveSlots(ch, { src: fakeSrc(), registry: reg });
+    assert.deepEqual(res.map((r) => r.ok && r.round.difficulty), ['easy', 'deep', 'deep']);
+  }
+  assert.ok(checked > 0);
+});
+
+// ---------- daily repetition ----------
+const firstPicks = (plan) => {
+  const used = [];
+  for (const s of plan) {
+    const c = s.candidates.find((x) => !used.includes(x.recipe.id));
+    if (c) used.push(c.recipe.id);
+  }
+  return used;
+};
+const dayAfter = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+
+test('dailies avoid the recipes of the previous days, deterministically', () => {
+  // 8 groups x 3 difficulties x 4 recipes: enough room to never repeat within 5 days.
+  const reg = GROUPS.flatMap((g) => DIFFS.flatMap((d) => ['a', 'b', 'c', 'd'].map((k) => mkRecipe(`${g}-${d}-${k}`, g, d))));
+  const days = Array.from({ length: 70 }, (_, i) => dayAfter('2027-01-01', i));
+  const picks = days.map((d) => firstPicks(planRounds(challengeFor({ date: d }), reg)));
+  let clashes = 0;
+  for (let i = 1; i < picks.length; i++) clashes += picks[i].filter((id) => picks[i - 1].includes(id)).length;
+  assert.ok(clashes <= 2, `consecutive-day repeats: ${clashes}`); // only possible at a 56-day block start
+  // Same answer whatever the cache or registry order.
+  const d = days[40];
+  assert.deepEqual(firstPicks(planRounds(challengeFor({ date: d }), [...reg].reverse())), picks[40]);
+  assert.deepEqual([...recentDailyRecipes(d, [...reg])].sort(), [...recentDailyRecipes(d, reg)].sort());
+  const recent = recentDailyRecipes(d, reg);
+  assert.deepEqual([...recent].sort(), [...new Set(picks.slice(35, 40).flat())].sort());
+});
+
+test('custom laps ignore daily history', () => {
+  const ch = custom({ groups: [...GROUPS], mix: [2, 3, 2], rounds: 7 });
+  assert.deepEqual(shape(planRounds(ch, FULL)), shape(planRounds(ch, FULL, { historyDays: 0 })));
+});
+
+test('real registry: a year of dailies spreads recipe use and avoids back-to-back repeats', () => {
+  const uses = new Map(RECIPES.map((r) => [r.id, 0]));
+  let prev = [];
+  let backToBack = 0;
+  for (let i = 0; i < 365; i++) {
+    const p = firstPicks(planRounds(challengeFor({ date: dayAfter('2026-01-01', i) })));
+    for (const id of p) uses.set(id, uses.get(id) + 1);
+    backToBack += p.filter((id) => prev.includes(id)).length;
+    prev = p;
+  }
+  const v = [...uses.values()];
+  // Before the fix: 12-51 uses and 223 back-to-back repeats over 2026.
+  assert.ok(Math.max(...v) <= 2.75 * Math.min(...v), `uses ${Math.min(...v)}-${Math.max(...v)}`);
+  assert.ok(backToBack <= 10, `back-to-back repeats: ${backToBack}`);
 });
 
 test('groups are reused only when rounds exceed groups', () => {
