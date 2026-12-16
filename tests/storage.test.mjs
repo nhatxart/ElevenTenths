@@ -186,6 +186,7 @@ test('parseResultRef splits the ownership tag and trailing chat punctuation off 
   assert.deepEqual(parseResultRef(`  ${code}!? `), { code, tag: null });
   assert.deepEqual(parseResultRef(`${code}&k=`), { code, tag: null });
   assert.deepEqual(parseResultRef(null), { code: '', tag: null });
+  assert.deepEqual(parseResultRef(`https://x.test/?u=a&v=b#r=${code}&k=ab12cd34`), { code: `https://x.test/?u=a&v=b#r=${code}`, tag: 'ab12cd34' });
 });
 
 test('a started daily is used up; an abandoned solo lap settles as practice with Barriers for the rest', () => {

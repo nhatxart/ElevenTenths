@@ -72,7 +72,8 @@ export const resultLink = (code, tag) => `${base()}#r=${code}${tag ? `&k=${tag}`
  */
 export function parseResultRef(s) {
   const str = String(s ?? '').trim();
-  const amp = str.indexOf('&');
+  const mark = Math.max(str.lastIndexOf('#r='), str.lastIndexOf('#tower='));
+  const amp = str.indexOf('&', mark >= 0 ? mark : 0);
   const code = (amp >= 0 ? str.slice(0, amp) : str).replace(/[.,;:!?)\]'"”’]+$/, '');
   const m = amp >= 0 ? /(?:^|&)k=([a-z0-9]{4,16})/.exec(str.slice(amp)) : null;
   return { code, tag: m ? m[1] : null };

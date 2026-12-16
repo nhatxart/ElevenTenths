@@ -87,7 +87,9 @@ Everything is encoded in the URL fragment (`#…`), so links work on GitHub Page
 - **Result link:** `/#r=CODE`. Packs the challenge code, player name (≤12 chars),
   per-sector tier indices and an optional opt-in answer list. A friend who opens it sees
   "Nhat — 1:31.204 at Suzuka · race them", plays the same prompts, and then sees both
-  results side by side.
+  results side by side. The web app appends `&k=<tag>` (a random per-lap tag, 4–16
+  lowercase alphanumerics) so a player can recognise their own result; every decoder
+  ignores anything after the first `&` following the code, and untagged codes stay valid.
 - **Share text:**
   `ElevenTenths 2026-12-11 · Suzuka 1:31.204\n🟪🟩🟨💥🟩🌀✨\n<result link>`. It never
   spoils answers unless the player opts in.

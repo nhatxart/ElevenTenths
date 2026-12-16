@@ -68,6 +68,14 @@ test('result round trip with unicode name and answers', () => {
   assert.deepEqual(decodeResult(`  ${code}\n`), R);
 });
 
+test('result links with a trailing &k= ownership tag still decode', () => {
+  const code = encodeResult(R);
+  assert.deepEqual(decodeResult(`${code}&k=ab12cd34`), R);
+  assert.deepEqual(decodeResult(`https://x/?utm=a&b=c#r=${code}&k=ab12cd34`), R);
+  const bare = encodeResult({ challenge: 'd.2020-01-01', name: 'Bob', tiers: [0, 1, 2] });
+  assert.equal(decodeResult(`${bare}&k=zz99`).name, 'Bob');
+});
+
 test('result without answers; challenge preserved (never today)', () => {
   const r = { challenge: 'd.2020-01-01', name: 'Bob', tiers: [0, 1, 2] };
   const code = encodeResult(r);

@@ -11,6 +11,10 @@ function strip(str) {
   let s = str.trim();
   const idx = Math.max(s.lastIndexOf('#c='), s.lastIndexOf('#r='), s.lastIndexOf('#d='));
   if (idx >= 0) s = s.slice(idx + 3);
+  // Share links may carry extra `&key=value` params after the code (e.g. the
+  // web app's `&k=<tag>` ownership tag). Codes never contain '&'.
+  const amp = s.indexOf('&');
+  if (amp >= 0) s = s.slice(0, amp);
   return s.trim();
 }
 
