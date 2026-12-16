@@ -334,3 +334,23 @@ test('performance: a 600-answer round judges many inputs quickly', () => {
   assert.ok(ms < 2000, `100 judgements over 600 answers took ${ms.toFixed(0)} ms`);
   accepts(r, typo, target);
 });
+
+// --- Review fix round 2 ---
+
+test('3-letter codes with a y stay protected; y is a vowel only in longer words', () => {
+  const r = one('Cosworth DFY');
+  for (const s of ['Cosworth DFX', 'Cosworth DFV', 'Cosworth DFR']) rejects(r, s);
+  accepts(r, 'Cosworht DFY', 'Cosworth DFY');
+  rejects(one('BYD Seal'), 'BYF Seal');
+  accepts(one('Rhys Millen'), 'Ryhs Millen', 'Rhys Millen');
+  accepts(one('Lynn Swann'), 'Lyn Swann', 'Lynn Swann');
+});
+
+test('a typed Jr / Sr is never dropped to reach the other generation', () => {
+  rejects(one('Dale Earnhardt'), 'Dale Earnhardt Jr');
+  rejects(one('Dale Earnhardt'), 'Dale Earnhardt Jnr');
+  rejects(one('Nelson Piquet'), 'Nelson Piquet Jr.');
+  rejects(one('Bill Vukovich'), 'Bill Vukovich Jr');
+  rejects(one('Dale Earnhardt Jr.'), 'Dale Earnhardt Sr');
+  accepts(one('Dale Earnhardt Jr.'), 'Dale Earnhart Jr', 'Dale Earnhardt Jr.');
+});

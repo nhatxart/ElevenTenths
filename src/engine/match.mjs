@@ -130,9 +130,14 @@ const miss = (input) => ({ ok: false, input, tier: 'barriers', points: 0, correc
 
 const hasDigit = (t) => /\d/.test(t);
 // Key tokens a typo must never change: anything with a digit ("963", "570s", "t16", "2024") and
-// short codes with no vowel ("DFR", "GT", "Jr"; y counts as a vowel, so "Rhys" is a word).
-// Changing one of these names a different car, game, year or person.
-const isProtected = (t) => hasDigit(t) || (t.length <= 4 && /^[a-z]+$/.test(t) && !/[aeiouy]/.test(t));
+// short codes with no vowel ("DFR", "GT", "Jr"). y counts as a vowel only in 4-letter tokens, so
+// "Rhys" and "Lynn" are words while "DFY" and "BYD" stay codes. Changing one of these names a
+// different car, game, year or person.
+const isProtected = (t) => hasDigit(t)
+  || (t.length <= 4 && /^[a-z]+$/.test(t) && !(t.length >= 4 ? /[aeiouy]/ : /[aeiou]/).test(t));
+// Input tokens a typo must never drop or change: numbers, and a generation suffix (a typed
+// "Jr" never reaches the father). Other short letter-only input tokens are ordinary typos.
+const inputProtected = (t) => hasDigit(t) || t === 'jr' || t === 'sr';
 
 // Every run of up to 3 adjacent tokens, joined: lets "GT 5" meet "GT5" and "720 S" meet "720S".
 function runsOf(T) {
@@ -149,19 +154,19 @@ function matchedIn(A, i, runs) {
   return false;
 }
 
-// May an input be fuzzily corrected to this key? Every number in the input, and every protected
-// key token, must have an exact counterpart on the other side. Short letter-only input tokens are
-// not protected, so "Grand Prx" and "Mx Verstappen" still count as typos. One conservative
+// May an input be fuzzily corrected to this key? Every number or Jr/Sr in the input, and every
+// protected key token, must have an exact counterpart on the other side. Other short input tokens
+// are not protected, so "Grand Prx" and "Mx Verstappen" still count as typos. One conservative
 // exception: the input may leave out the key's number when the key has a real subtitle and the
 // input names that subtitle in full ("Asphalt Airborne" for "Asphalt 8: Airborne"). Edition tags
 // do not count as subtitles.
 function fuzzyAllowed(inTok, inRuns, keyRaw) {
   const keyTok = tokenize(keyRaw);
   const keyRuns = runsOf(keyTok);
-  for (let i = 0; i < inTok.length; i++) if (hasDigit(inTok[i]) && !matchedIn(inTok, i, keyRuns)) return false;
+  for (let i = 0; i < inTok.length; i++) if (inputProtected(inTok[i]) && !matchedIn(inTok, i, keyRuns)) return false;
   const missing = keyTok.filter((t, i) => isProtected(t) && !matchedIn(keyTok, i, inRuns));
   if (!missing.length) return true;
-  if (inTok.some(hasDigit)) return false;
+  if (inTok.some(inputProtected)) return false;
   const sub = SUBTITLE_RE.exec(stripParen(keyRaw));
   if (!sub || EDITION_RE.test(sub[2].trim())) return false;
   const before = new Set(tokenize(sub[1]));
