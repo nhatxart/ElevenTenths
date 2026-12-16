@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStorage, memoryStorage, DEFAULT_SETTINGS } from '../src/ui/storage.mjs';
+import { createStorage, memoryStorage, DEFAULT_SETTINGS, STALE_MS } from '../src/ui/storage.mjs';
 import { encodeResult } from '../src/engine/codes.mjs';
 
 const fresh = () => {
@@ -158,15 +158,34 @@ test('friends.add rejects a result whose sector count does not match its challen
   assert.ok(s.friends.add(encodeResult({ challenge: 'c1.abc.7.111.3.0', name: 'Driver A', tiers: [1, 2, 3] })));
 });
 
-test('isOwnResult spots my own recorded lap under my name', () => {
+test('own results: a per-lap tag decides ownership, so same name and tiers never collide', () => {
   const { s } = fresh();
-  s.history.add(lap('d.2026-12-11', '2026-12-11', { tiers: seven }));
-  const mine = { challenge: 'd.2026-12-11', name: 'Driver A', tiers: seven };
-  assert.equal(s.history.isOwnResult(mine, 'Driver A'), true);
-  assert.equal(s.history.isOwnResult({ ...mine, name: 'Driver B' }, 'Driver A'), false);
-  assert.equal(s.history.isOwnResult({ ...mine, tiers: [0, 0, 0, 0, 0, 0, 0] }, 'Driver A'), false);
-  assert.equal(s.history.isOwnResult(mine, ''), false, 'no name set: default share name is Driver');
-  assert.equal(s.history.isOwnResult({ ...mine, name: 'Driver' }, ''), true);
+  const other = fresh().s; // another device
+  const r = { challenge: 'd.2026-12-11', name: 'Driver', tiers: seven };
+  const mine = s.own.newTag();
+  const theirs = other.own.newTag();
+  assert.match(mine, /^[a-z0-9]{8}$/);
+  assert.notEqual(mine, theirs);
+  s.own.remember(mine, r);
+  other.own.remember(theirs, r);
+  assert.equal(s.own.is(r, mine), true);
+  assert.equal(s.own.is(r, theirs), false, 'identical code from another device is a friend');
+  assert.equal(other.own.is(r, mine), false);
+  // A bare code (no tag) falls back to codes I shared; answers don't matter.
+  assert.equal(s.own.is({ ...r, answers: Array(7).fill('x') }, null), true);
+  assert.equal(s.own.is({ ...r, name: 'Driver B' }, null), false);
+  assert.equal(fresh().s.own.is(r, null), false);
+  assert.equal(s.own.remember(mine, r), true, 'idempotent');
+});
+
+test('parseResultRef splits the ownership tag and trailing chat punctuation off a link', async () => {
+  const { parseResultRef } = await import('../src/ui/kit.mjs');
+  const code = encodeResult({ challenge: 'd.2026-12-11', name: 'Driver', tiers: seven });
+  assert.deepEqual(parseResultRef(`${code}&k=ab12cd34`), { code, tag: 'ab12cd34' });
+  assert.deepEqual(parseResultRef(`https://x.test/#r=${code}&k=ab12cd34).`), { code: `https://x.test/#r=${code}`, tag: 'ab12cd34' });
+  assert.deepEqual(parseResultRef(`  ${code}!? `), { code, tag: null });
+  assert.deepEqual(parseResultRef(`${code}&k=`), { code, tag: null });
+  assert.deepEqual(parseResultRef(null), { code: '', tag: null });
 });
 
 test('a started daily is used up; an abandoned solo lap settles as practice with Barriers for the rest', () => {
@@ -203,4 +222,43 @@ test('a finished lap clears its marker; race-night use blocks a recorded solo la
   assert.equal(s.daily.get('d.2026-12-12').via, 'night');
   s.daily.start('d.2026-12-12', { track: 'suzuka', date: '2026-12-12', rounds: 7 });
   assert.equal(s.daily.get('d.2026-12-12').via, 'night', 'first start wins');
+});
+
+test('settle leaves a lap another tab is still playing, and settles it once that tab goes quiet', () => {
+  const local = memoryStorage();
+  let t = 1_000_000;
+  const now = () => t;
+  const playing = createStorage({ local, session: memoryStorage(), now });
+  const other = createStorage({ local, session: memoryStorage(), now });
+  assert.notEqual(playing.daily.tabId, other.daily.tabId);
+  const code = 'd.2026-12-11';
+  playing.daily.start(code, { track: 'suzuka', date: '2026-12-11', rounds: 7 });
+  playing.daily.progress(code, [3]);
+  t += 30_000;
+  assert.equal(other.daily.liveElsewhere(code), true);
+  assert.equal(other.daily.settle(), 0, 'in progress in another tab');
+  assert.equal(other.daily.used(code), true, 'still used up: laps there are practice');
+  t += 60_000;
+  playing.daily.beat(code);
+  t += STALE_MS - 1;
+  assert.equal(other.daily.settle(), 0, 'heartbeat keeps it alive');
+  assert.equal(playing.daily.liveElsewhere(code), false, 'not "elsewhere" for its own tab');
+  t += 2;
+  assert.equal(other.daily.liveElsewhere(code), false);
+  assert.equal(other.daily.settle(), 1, 'stale: the playing tab is gone');
+  assert.deepEqual(other.history.list()[0].tiers, [3, 0, 0, 0, 0, 0, 0]);
+});
+
+test('settle in the playing tab (reload or navigation) is immediate; reload keeps the tab id', () => {
+  const local = memoryStorage();
+  const session = memoryStorage();
+  const t = 5_000_000;
+  const a = createStorage({ local, session, now: () => t });
+  a.daily.start('d.2026-12-11', { track: 'suzuka', date: '2026-12-11', rounds: 7 });
+  const reloaded = createStorage({ local, session, now: () => t });
+  assert.equal(reloaded.daily.tabId, a.daily.tabId);
+  assert.equal(reloaded.daily.settle(), 1);
+  // Markers from before heartbeats existed (no beat) count as stale.
+  local.setItem('et:started', JSON.stringify({ 'd.2026-12-12': { via: 'solo', track: 'suzuka', date: '2026-12-12', rounds: 7, tiers: [] } }));
+  assert.equal(createStorage({ local, session: memoryStorage(), now: () => t }).daily.settle(), 1);
 });

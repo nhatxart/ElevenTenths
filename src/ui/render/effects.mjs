@@ -9,6 +9,7 @@ import { TIERS } from '../../engine/tiers.mjs';
 import { W, H, HORIZON, CAR_Y } from './road.mjs';
 
 const TIER = Object.fromEntries(TIERS.map((t) => [t.id, t]));
+const SUB = Object.fromEntries(TIERS.map((t) => [t.id, `+${t.points} PTS`]));
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const ease = (v) => { const x = clamp01(v); return x * x * (3 - 2 * x); };
 const span = (t, a, b) => clamp01((t - a) / (b - a));
@@ -23,15 +24,17 @@ export function drawBanner(ctx, tierId, t, dur, reduced, text = TIER[tierId].nam
     const out = ease(span(t, dur - 240, dur));
     x += Math.round((1 - inn) * (W - x + 4) - out * (x + tw + 4));
   }
+  // Title: 14 px tall at scale 2 plus a 2 px outline; the subtitle sits 3 px below
+  // the outline so the two never touch.
   const y = 30;
   ctx.fillStyle = PAL[C.ink];
-  ctx.fillRect(0, y - 4, W, 28);
+  ctx.fillRect(0, y - 4, W, 31);
   ctx.fillStyle = PAL[colour];
   ctx.fillRect(0, y - 6, W, 2);
-  ctx.fillRect(0, y + 24, W, 2);
+  ctx.fillRect(0, y + 27, W, 2);
   drawTextOutlined(ctx, text, x, y, colour, C.ink, 2);
-  const sub = `+${TIER[tierId].points} PTS`;
-  drawText(ctx, sub, x + ((tw - measureText(sub)) >> 1), y + 14, C.white);
+  const sub = SUB[tierId];
+  drawText(ctx, sub, x + ((tw - measureText(sub)) >> 1), y + 18, C.white);
 }
 
 /** Streaks radiating from the vanishing point, moving outward with time. */
@@ -49,8 +52,38 @@ function speedLines(ctx, t, colour, count = 18) {
   }
 }
 
+// One 2x2 checker pattern per colour and phase, made once per context. Filling with
+// it is a single fillRect instead of ~27k one-pixel rects per frame.
+const ditherPatterns = new WeakMap();
+function ditherPattern(ctx, colour, odd) {
+  let byCtx = ditherPatterns.get(ctx);
+  if (!byCtx) { byCtx = new Map(); ditherPatterns.set(ctx, byCtx); }
+  const key = colour * 2 + odd;
+  if (byCtx.has(key)) return byCtx.get(key);
+  let pat = null;
+  const doc = globalThis.document;
+  if (doc && typeof ctx.createPattern === 'function') {
+    const c = doc.createElement('canvas');
+    c.width = 2; c.height = 2;
+    const g = c.getContext('2d');
+    g.fillStyle = PAL[colour];
+    // Pixel (x, y) is lit when (x + y + phase) is even, as in the per-pixel version.
+    if (odd) { g.fillRect(1, 0, 1, 1); g.fillRect(0, 1, 1, 1); } else { g.fillRect(0, 0, 1, 1); g.fillRect(1, 1, 1, 1); }
+    pat = ctx.createPattern(c, 'repeat');
+  }
+  byCtx.set(key, pat);
+  return pat;
+}
+
 /** Checkerboard tint over the whole screen (keeps strict palette colours). */
 function dither(ctx, colour, phase) {
+  const odd = phase & 1;
+  const pat = ditherPattern(ctx, colour, odd);
+  if (pat) {
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 12, W, H - 12);
+    return;
+  }
   ctx.fillStyle = PAL[colour];
   for (let y = 12; y < H; y++) {
     for (let x = (y + phase) % 2; x < W; x += 2) ctx.fillRect(x, y, 1, 1);

@@ -20,7 +20,11 @@ export function show(ctx, { challenge, rounds, result, practice, recorded, frien
       tiers: result.tiers,
       ...(withAnswers.checked ? { answers: result.answers } : {}),
     });
-    const text = () => shareText({ challenge, track: challenge.track, lapMs: result.lapMs, tiers: result.tiers, url: resultLink(code()) });
+    // A random per-lap tag in the link lets this device recognise its own result later.
+    const tag = ctx.store.own.newTag();
+    const text = () => shareText({ challenge, track: challenge.track, lapMs: result.lapMs, tiers: result.tiers, url: resultLink(code(), tag) });
+
+    const remember = () => ctx.store.own.remember(tag, { challenge: challenge.code, name: name(), tiers: result.tiers });
 
     const refresh = () => {
       pre.textContent = text();
@@ -31,7 +35,7 @@ export function show(ctx, { challenge, rounds, result, practice, recorded, frien
         : h('p.dim', 'Send your result link to friends. Their laps appear here when you open their links.'));
     };
     nameInput.addEventListener('input', refresh);
-    nameInput.addEventListener('change', () => ctx.saveSettings({ name: nameInput.value }));
+    nameInput.addEventListener('change', () => { ctx.saveSettings({ name: nameInput.value }); remember(); });
     withAnswers.addEventListener('change', refresh);
 
     const sectors = h('ol.sector-list', result.tiers.map((t, i) => {
@@ -67,7 +71,7 @@ export function show(ctx, { challenge, rounds, result, practice, recorded, frien
         h('label.field', h('span', 'Name'), nameInput),
         pre,
         h('label.check', withAnswers, h('span', 'Include my answers (spoilers for anyone who has not played)')),
-        shareButtons(text),
+        shareButtons(() => { remember(); return text(); }),
       ),
       h('div.panel',
         h('h2', 'Challenge a friend'),
@@ -85,6 +89,7 @@ export function show(ctx, { challenge, rounds, result, practice, recorded, frien
         linkBtn('#night', 'Race night'),
       ),
     ));
+    remember();
     refresh();
   });
 }

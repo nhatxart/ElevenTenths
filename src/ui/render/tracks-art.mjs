@@ -93,7 +93,16 @@ export const TRACK_ART = {
 };
 
 /** Total length and cumulative lengths of a closed outline. */
+const metricsCache = new WeakMap();
 export function outlineMetrics(points) {
+  const hit = metricsCache.get(points);
+  if (hit) return hit;
+  const m = computeMetrics(points);
+  metricsCache.set(points, m);
+  return m;
+}
+
+function computeMetrics(points) {
   const cum = [0];
   for (let i = 0; i < points.length; i++) {
     const [ax, ay] = points[i];
@@ -103,8 +112,8 @@ export function outlineMetrics(points) {
   return { cum, total: cum[cum.length - 1] };
 }
 
-/** Point at lap fraction u (0..1) along a closed outline. */
-export function pointAt(points, u, metrics = outlineMetrics(points)) {
+/** Point at lap fraction u (0..1) along a closed outline. Pass `out` to reuse an array. */
+export function pointAt(points, u, metrics = outlineMetrics(points), out = null) {
   const d = (((u % 1) + 1) % 1) * metrics.total;
   let i = 0;
   while (i < points.length - 1 && metrics.cum[i + 1] < d) i++;
@@ -112,6 +121,7 @@ export function pointAt(points, u, metrics = outlineMetrics(points)) {
   const f = (d - metrics.cum[i]) / seg;
   const [ax, ay] = points[i];
   const [bx, by] = points[(i + 1) % points.length];
+  if (out) { out[0] = ax + (bx - ax) * f; out[1] = ay + (by - ay) * f; return out; }
   return [ax + (bx - ax) * f, ay + (by - ay) * f];
 }
 

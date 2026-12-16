@@ -7,6 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ALLOWED_FILES = new Set(['index.html', 'styles.css']);
@@ -74,6 +75,25 @@ export function createServer() {
   });
 }
 
+/**
+ * Start-up banner lines: the URL to open on this computer, plus Wi-Fi addresses
+ * when the server listens on every interface. `ifaces` is os.networkInterfaces().
+ */
+export function bannerLines(host, port, ifaces = {}) {
+  const wildcard = host === '0.0.0.0' || host === '::' || host === '';
+  const fmt = (h) => `http://${h.includes(':') ? `[${h}]` : h}:${port}/`;
+  const lines = ['ElevenTenths is running.', `  Open on this computer:  ${fmt(wildcard || host === '127.0.0.1' ? 'localhost' : host)}`];
+  if (wildcard) {
+    const lan = Object.values(ifaces).flat()
+      .filter((i) => i && !i.internal && i.family === 'IPv4')
+      .map((i) => i.address);
+    for (const a of [...new Set(lan)]) lines.push(`  On your network:        ${fmt(a)}`);
+    lines.push('  Anyone on this network can reach it. Stop it when you are done.');
+  }
+  lines.push('  Ctrl+C to stop.');
+  return lines;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
   const opt = (n) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : undefined; };
@@ -81,5 +101,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const host = opt('--host') ?? process.env.HOST ?? '127.0.0.1';
   const server = createServer();
   server.on('clientError', (_e, sock) => { if (sock.writable) sock.end('HTTP/1.1 400 Bad Request\r\n\r\n'); });
-  server.listen(port, host, () => console.log(`ElevenTenths on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}/  (Ctrl+C to stop)`));
+  server.on('error', (e) => {
+    console.error(e.code === 'EADDRINUSE'
+      ? `Port ${port} is already in use. Try: npm start -- --port ${port + 1}`
+      : `Could not start the server on ${host}:${port}: ${e.message}`);
+    process.exit(1);
+  });
+  server.listen(port, host, () => console.log(bannerLines(host, port, os.networkInterfaces()).join('\n')));
 }

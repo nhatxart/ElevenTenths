@@ -6,22 +6,46 @@ import { makeRng, hash32 } from '../../engine/rng.mjs';
 const SKY_TOP = 11; // below the HUD bar
 const PERIOD = 640; // skyline layers repeat every PERIOD px
 
-/** Periodic height field: sum of sines with integer frequencies over PERIOD. */
+/**
+ * Periodic height field: sum of sines with integer frequencies over PERIOD, baked
+ * once into a table of rounded column heights (one per x in 0..PERIOD-1).
+ */
 function ridge(seed, base, amps) {
   const rng = makeRng(seed);
   const waves = amps.map((a, i) => ({ a, f: i + 1 + rng.int(2), p: rng.next() * Math.PI * 2 }));
-  return (x) => base + waves.reduce((h, w) => h + w.a * Math.sin((2 * Math.PI * w.f * x) / PERIOD + w.p), 0);
+  const table = new Int16Array(PERIOD);
+  for (let x = 0; x < PERIOD; x++) {
+    table[x] = Math.round(base + waves.reduce((h, w) => h + w.a * Math.sin((2 * Math.PI * w.f * x) / PERIOD + w.p), 0));
+  }
+  return table;
 }
 
 const mod = (a, m) => ((a % m) + m) % m;
 
-function fillColumns(ctx, colour, heightAt, off) {
+function fillColumns(ctx, colour, heights, off) {
   ctx.fillStyle = PAL[colour];
   for (let x = 0; x < W; x++) {
-    const h = Math.round(heightAt(mod(x + off, PERIOD)));
+    const h = heights[mod(x + off, PERIOD)];
     if (h > 0) ctx.fillRect(x, HORIZON - h, 1, h);
   }
 }
+
+// Ridge tables per track (they only depend on the track and its scenery).
+const layerCache = new Map();
+function layers(trackId, art, seed) {
+  let l = layerCache.get(trackId);
+  if (!l) {
+    l = {
+      far: ridge(seed, art.scenery === 'hills' ? 22 : 14, [6, 4, 3]),
+      mid: ridge(seed + 1, 8, [4, 3, 2]),
+      hills: art.scenery === 'hills' ? ridge(seed + 2, 14, [7, 3]) : null,
+      forest: art.scenery === 'forest' ? ridge(seed + 3, 20, [8, 5, 2]) : null,
+    };
+    layerCache.set(trackId, l);
+  }
+  return l;
+}
+const MOTIF_AT = [140, 140 + PERIOD];
 
 function drawSky(ctx, bands, seed) {
   let y = SKY_TOP;
@@ -117,18 +141,19 @@ function bridge(ctx, mx) {
   px(ctx, C.ink, cx + 37, cy, 3, 14);
 }
 
+const ZIG = [[-60, 8], [30, 16], [-24, 26], [14, 34], [-6, 40]];
 function mountain(ctx, mx) {
   // a broad mountain with a zig-zag road climbing it
   for (let i = -90; i <= 90; i++) {
     const h = Math.round(44 - Math.abs(i) * 0.42 + 3 * Math.sin(i / 6));
     px(ctx, C.indigo, mx + i, HORIZON - h, 1, h);
   }
-  const zig = [[-60, 8], [30, 16], [-24, 26], [14, 34], [-6, 40]];
-  let [x0, y0] = [-80, 4];
-  for (const [x1, y1] of zig) {
+  let x0 = -80, y0 = 4;
+  for (let k = 0; k < ZIG.length; k++) {
+    const x1 = ZIG[k][0], y1 = ZIG[k][1];
     const steps = Math.max(Math.abs(x1 - x0), 1);
     for (let s = 0; s <= steps; s++) px(ctx, C.navy, mx + x0 + ((x1 - x0) * s) / steps, HORIZON - (y0 + ((y1 - y0) * s) / steps));
-    [x0, y0] = [x1, y1];
+    x0 = x1; y0 = y1;
   }
 }
 
@@ -163,14 +188,14 @@ function treeline(ctx, kind, off) {
 export function drawSkyline(ctx, art, trackId, skyX, t) {
   const seed = hash32(trackId);
   drawSky(ctx, art.sky, seed);
-  const far = ridge(seed, art.scenery === 'hills' ? 22 : 14, [6, 4, 3]);
-  fillColumns(ctx, C.indigo, far, Math.round(skyX * 0.25));
-  const mid = ridge(seed + 1, 8, [4, 3, 2]);
+  const L = layers(trackId, art, seed);
+  fillColumns(ctx, C.indigo, L.far, Math.round(skyX * 0.25));
   const midOff = Math.round(skyX * 0.5);
-  if (art.scenery === 'hills') fillColumns(ctx, C.plum, (x) => ridge(seed + 2, 14, [7, 3])(x), midOff);
-  if (art.scenery === 'forest') fillColumns(ctx, C.navy, (x) => ridge(seed + 3, 20, [8, 5, 2])(x), Math.round(skyX * 0.35));
+  if (L.hills) fillColumns(ctx, C.plum, L.hills, midOff);
+  if (L.forest) fillColumns(ctx, C.navy, L.forest, Math.round(skyX * 0.35));
   // motif at two points around the panorama
-  for (const at of [140, 140 + PERIOD]) {
+  for (let k = 0; k < MOTIF_AT.length; k++) {
+    const at = MOTIF_AT[k];
     const mx = at - mod(midOff, PERIOD);
     if (mx < -140 || mx > W + 140) continue;
     if (art.scenery === 'ferris') ferrisWheel(ctx, mx, t);
@@ -180,6 +205,6 @@ export function drawSkyline(ctx, art, trackId, skyX, t) {
     else if (art.scenery === 'mountain') mountain(ctx, mx);
     else if (art.scenery === 'city') city(ctx, mx, seed);
   }
-  fillColumns(ctx, C.navy, mid, midOff);
+  fillColumns(ctx, C.navy, L.mid, midOff);
   treeline(ctx, art.trees === 'pine' ? 'pine' : 'round', Math.round(skyX * 0.8));
 }

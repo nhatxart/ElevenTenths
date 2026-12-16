@@ -66,3 +66,19 @@ test('symlink escaping the allowed roots is refused', async () => {
     });
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('banner prints a clear URL, and LAN addresses when listening on every interface', async () => {
+  const { bannerLines } = await import('../scripts/serve.mjs');
+  const local = bannerLines('127.0.0.1', 5173).join('\n');
+  assert.match(local, /http:\/\/localhost:5173\//);
+  assert.doesNotMatch(local, /network/);
+  const ifaces = {
+    lo: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+    wlan0: [{ address: '192.168.1.20', family: 'IPv4', internal: false }, { address: 'fe80::1', family: 'IPv6', internal: false }],
+  };
+  const lan = bannerLines('0.0.0.0', 8080, ifaces).join('\n');
+  assert.match(lan, /this computer:\s+http:\/\/localhost:8080\//);
+  assert.match(lan, /On your network:\s+http:\/\/192\.168\.1\.20:8080\//);
+  assert.doesNotMatch(lan, /127\.0\.0\.1|fe80/);
+  assert.match(bannerLines('::1', 1).join('\n'), /http:\/\/\[::1\]:1\//);
+});

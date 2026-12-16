@@ -105,8 +105,13 @@ async function playLap(page, plan, { shots = {}, enterForNext = false, checkPrev
       await page.press('#answer', 'Enter');
       const fb = await page.locator('.feedback').innerText();
       check('submits during the preview are ignored; the box stays editable', /Wait for the lights/.test(fb) && await page.locator('#answer[data-mode=preview]:not([readonly]):not([disabled])').count() === 1, fb);
+      await page.fill('#answer', 'early head start');
     }
     await waitInput(page);
+    if (i === 0 && checkPreview) {
+      check('text typed during the preview is cleared when the clock starts, and focus stays',
+        await page.inputValue('#answer') === '' && await page.evaluate(() => document.activeElement?.id === 'answer'));
+    }
     if (i === 1) check('the answer box keeps focus between sectors', await page.evaluate(() => document.activeElement?.id === 'answer'));
     const answers = await answersFor(page);
     const step = plan(i, answers);
@@ -126,6 +131,12 @@ async function playLap(page, plan, { shots = {}, enterForNext = false, checkPrev
     }
     const tier = await tierAfter(page);
     tiers.push(tier);
+    if (i === 0 && checkPreview) {
+      // A double Enter / key repeat right after answering must not skip the reveal.
+      await page.press('#answer', 'Enter');
+      await page.waitForTimeout(50);
+      check('Enter right after the reveal appears is ignored (reveal guard)', await page.locator('.reveal').count() === 1 && await page.locator('#prompt').count() === 0);
+    }
     if (shots.reveal && shots.revealAt === i) {
       await page.locator('details.answers').evaluate((d) => { d.open = true; });
       await page.waitForTimeout(700); // let the tier effect play into frame
@@ -133,7 +144,10 @@ async function playLap(page, plan, { shots = {}, enterForNext = false, checkPrev
     }
     const next = page.locator('button.next');
     const label = await next.innerText();
-    if (enterForNext) await page.press('#answer', 'Enter'); // keyboard "go" advances; the keyboard stays up
+    if (enterForNext) {
+      await page.waitForTimeout(650); // past the reveal guard
+      await page.press('#answer', 'Enter'); // keyboard "go" advances; the keyboard stays up
+    }
     else await next.click();
     if (/Chequered/.test(label)) break;
   }
@@ -206,7 +220,7 @@ try {
   check('builder produces a c1 code', /^c1\./.test(await (await page.goto(app('#build')), page.locator('#build-code')).innerText()));
 
   // ================= 2. Friend's #r= link at 390x844 =================
-  const phone = await newPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  const phone = await newPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   page = phone.page;
   await page.goto(app(`#r=${resultCode}`));
   await page.waitForSelector('[data-screen=friend]');
@@ -246,8 +260,17 @@ try {
     for (let p = 0; p < 2; p++) {
       await page.waitForSelector('[data-act=ready]');
       if (s === 0 && p === 0) await shot(page, '18-night-curtain');
-      await page.click('[data-act=ready]');
-      await waitInput(page);
+      if (s === 0 && p === 1) {
+        // Keyboard-only: the curtain button has focus and Enter opens the turn (after the guard).
+        check('race night: "I\'m X — go" gets keyboard focus', await page.evaluate(() => document.activeElement?.dataset.act === 'ready'));
+        await page.waitForTimeout(650);
+        await page.keyboard.press('Enter');
+        await waitInput(page);
+        check('race night: Enter on "go" focuses the answer box', await page.evaluate(() => document.activeElement?.id === 'answer'));
+      } else {
+        await page.click('[data-act=ready]');
+        await waitInput(page);
+      }
       const a = await answersFor(page);
       let typed = '';
       if (s === 0) typed = a[1]; // both give the same answer: collision
@@ -259,7 +282,16 @@ try {
         const visible = await page.locator('.play-panel').innerText();
         const box = await page.inputValue('#answer');
         check(`sector ${s + 1}: player 1's answer is hidden before the reveal`, box === '' && !/Sector|Barriers|\+\d/.test(visible) && (!typed || !visible.includes(typed)), box || visible.replace(/\s+/g, ' ').slice(0, 60));
-        await page.click('[data-act=locked]');
+        if (s === 0) {
+          check('race night: "Hide & pass" gets keyboard focus', await page.evaluate(() => document.activeElement?.dataset.act === 'locked'));
+          await page.keyboard.press('Enter'); // a doubled Enter from answering: ignored
+          await page.waitForTimeout(50);
+          check('race night: an Enter right after locking in does not pass the device', await page.locator('[data-act=locked]').count() === 1);
+          await page.waitForTimeout(650);
+          await page.keyboard.press('Enter');
+        } else {
+          await page.click('[data-act=locked]');
+        }
       }
     }
     await page.waitForSelector('.night-reveal');
@@ -291,6 +323,13 @@ try {
   await page.waitForSelector('[data-screen=friend]');
   check('own result link is recognised and not saved as a friend', /your own result link/.test(await page.locator('[data-screen=friend]').innerText())
     && await page.evaluate(() => globalThis.__eleventenths.ctx.store.friends.list().length) === 0);
+  check('share link carries an ownership tag', /&k=[a-z0-9]{8}$/.test(resultCode), resultCode.slice(-14));
+  // Same code (same name and tiers) from another device has another tag: that's a friend.
+  await page.goto(app(`#r=${resultCode.replace(/&k=.*$/, '&k=zz9zz9zz')}`));
+  await page.waitForSelector('[data-screen=friend]');
+  check('same name and tiers with another device\'s tag is a friend, not you', !/your own result link/.test(await page.locator('[data-screen=friend]').innerText())
+    && await page.evaluate(() => globalThis.__eleventenths.ctx.store.friends.list().length) === 1);
+  await page.evaluate(() => globalThis.__eleventenths.ctx.store.friends.clear());
   // Future dailies are blocked on every route.
   const future = encodeResult({ challenge: 'd.2099-01-01', name: 'Driver B', tiers: [1, 1, 1, 1, 1, 1, 1] });
   for (const hash of ['#d=2099-01-01', '#c=d.2099-01-01', `#r=${future}`]) {
@@ -316,19 +355,35 @@ try {
   await page.uncheck('#set-motion');
 
   // Leaving a daily mid-lap still uses it up.
-  const quit = await newPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  const quit = await newPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 1 });
   await quit.page.goto(app(`#d=${today}`));
   await quit.page.waitForSelector('[data-act=lights]', { timeout: 15000 });
   await quit.page.click('[data-act=lights]');
-  await quit.page.waitForSelector('#answer[data-mode=answer]', { timeout: 10000 });
-  await quit.page.goto(app('#')); // walk away after seeing sector 1
+  await quit.page.waitForSelector('#answer[data-mode=preview]', { timeout: 10000 });
+  await quit.page.goto(app('#')); // walk away while sector 1's prompt is on screen (preview)
   await quit.page.waitForSelector('[data-screen=title]');
   const card = await quit.page.locator('.daily-card').innerText();
-  check('an abandoned daily is recorded with Barriers and said so on the title', /Lap set/.test(card) && /Left unfinished/.test(card), card.replace(/\s+/g, ' ').slice(0, 90));
+  check('a daily left during sector 1\'s preview is recorded with Barriers and said so on the title', /Lap set/.test(card) && /Left unfinished/.test(card), card.replace(/\s+/g, ' ').slice(0, 90));
   await shot(quit.page, '23-title-abandoned-mobile');
   await quit.page.evaluate((d) => { location.hash = `#d=${d}`; }, today);
   await quit.page.waitForSelector('[data-screen=sector]', { timeout: 15000 });
   check('replaying an abandoned daily is practice', await quit.page.locator('.lap-strip .badge').innerText() === 'Practice');
+
+  // Two tabs: a lap under way in one is not settled by the other.
+  const mt = await newPage({ width: 390, height: 844 });
+  const tabA = mt.page;
+  const tabB = await mt.context.newPage();
+  tabB.on('pageerror', (e) => pageErrors.push(`tabB: ${e.message}`));
+  await tabA.goto(app(`#d=${today}`));
+  await tabA.click('[data-act=lights]', { timeout: 15000 });
+  await tabA.waitForSelector('#answer[data-mode=answer]', { timeout: 10000 });
+  await tabB.goto(app('#'));
+  await tabB.waitForSelector('[data-screen=title]');
+  const cardB = await tabB.locator('.daily-card').innerText();
+  check('another tab does not settle a lap still in progress', /another tab/.test(cardB) && !/Lap set/.test(cardB)
+    && await tabB.evaluate(() => globalThis.__eleventenths.ctx.store.history.list().length) === 0, cardB.replace(/\s+/g, ' ').slice(0, 90));
+  check('the playing tab keeps its heartbeat on the started marker', await tabA.evaluate((c) => Number.isFinite(globalThis.__eleventenths.ctx.store.daily.get(c)?.beat), `d.${today}`));
+  await shot(tabB, '24-title-other-tab-mobile');
 
   // Choosing today's daily for race night uses up the solo daily.
   const nd = await newPage({ width: 1280, height: 800 });
@@ -361,13 +416,36 @@ try {
 
   const off = await newPage({ width: 390, height: 844 }, { isMobile: true, hasTouch: true });
   // Live (non-fixture) mode: load the app, then drop the network and start the daily.
-  await off.page.goto(`${base}/#`);
-  await off.page.waitForSelector('[data-screen=title]');
+  await off.page.goto(`${base}/#night`);
+  await off.page.waitForSelector('[data-screen=night-setup]');
   await off.context.setOffline(true);
+  await off.page.click('[data-act=start-night]'); // today's daily, but the warm-up red-flags
+  await off.page.waitForSelector('[data-screen=redflag]', { timeout: 10000 });
+  await off.page.evaluate(() => { location.hash = '#'; });
+  await off.page.waitForSelector('[data-screen=title]');
+  check('a race-night daily that red-flags in the warm-up does not use up the solo daily',
+    await off.page.locator('[data-act=play-daily]').count() === 1 && !/race night/i.test(await off.page.locator('.daily-card').innerText()));
   await off.page.evaluate((d) => { location.hash = `#d=${d}`; }, today);
   await off.page.waitForSelector('[data-screen=redflag]', { timeout: 10000 });
   check('offline shows the red flag screen with Retry', await off.page.locator('[data-act=retry]').count() === 1);
   await shot(off.page, '22-red-flag-mobile');
+
+  // ?fixture=1 where tests/ isn't deployed (GitHub Pages): no crash, live data instead.
+  const pages = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await pages.route('**/*', (route) => {
+    const u = route.request().url();
+    if (!u.startsWith(base)) return route.abort();
+    if (u.includes('/tests/')) return route.fulfill({ status: 404, body: 'not found' });
+    return route.continue();
+  });
+  const pg = await pages.newPage();
+  const pgErrors = [];
+  pg.on('pageerror', (e) => pgErrors.push(e.message));
+  await pg.goto(app(`#d=${today}`));
+  await pg.waitForSelector('[data-screen=redflag], [data-screen=sector]', { timeout: 20000 });
+  check('?fixture=1 without the fixture falls back to live data (no crash)', pgErrors.length === 0
+    && await pg.evaluate(() => globalThis.__eleventenths.ctx.fixture === false), pgErrors.join(' | '));
+  await pages.close();
 
   check('no page errors', pageErrors.length === 0, pageErrors.slice(0, 5).join(' || '));
 } catch (e) {

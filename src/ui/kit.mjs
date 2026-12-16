@@ -63,7 +63,20 @@ export const lapOfTiers = (tiers, track) => lapTime(scoreOf(tiers), tiers.length
 export const todayUTC = () => new Date().toISOString().slice(0, 10);
 
 const base = () => `${location.origin}${location.pathname}`;
-export const resultLink = (code) => `${base()}#r=${code}`;
+/** A result link; `tag` marks it as this device's lap (see storage `own`). */
+export const resultLink = (code, tag) => `${base()}#r=${code}${tag ? `&k=${tag}` : ''}`;
+
+/**
+ * Split a pasted result reference ("<code>", "<code>&k=<tag>", a full link, with
+ * trailing chat punctuation) into { code, tag }. Never throws.
+ */
+export function parseResultRef(s) {
+  const str = String(s ?? '').trim();
+  const amp = str.indexOf('&');
+  const code = (amp >= 0 ? str.slice(0, amp) : str).replace(/[.,;:!?)\]'"”’]+$/, '');
+  const m = amp >= 0 ? /(?:^|&)k=([a-z0-9]{4,16})/.exec(str.slice(amp)) : null;
+  return { code, tag: m ? m[1] : null };
+}
 export const challengeHash = (challenge) =>
   challenge.settings.kind === 'daily' ? `#d=${challenge.settings.date}` : `#c=${challenge.code}`;
 export const challengeLink = (challenge) => `${base()}${challengeHash(challenge)}`;

@@ -63,10 +63,17 @@ npm start        # serves http://localhost:5173/
 npm test         # runs the offline test suite
 ```
 
-Open `http://localhost:5173/`. The server listens on this computer only. To let friends
-on the same Wi-Fi play from your machine, run `npm start -- --host 0.0.0.0` (it then
-serves the game to your whole network; stop it when you are done). For an offline demo with canned data, add
-`?fixture=1` to the URL (local only, see "Deploying" below).
+Open the URL the server prints (`http://localhost:5173/` by default; `--port N` picks
+another port). The server listens on this computer only. To let friends on the same
+Wi-Fi play from your machine, run `npm start -- --host 0.0.0.0`: it then also prints
+the address to open on their phones, and serves the game to your whole network, so
+stop it when you are done.
+
+For an offline demo with canned data, add `?fixture=1` to the URL
+(`http://localhost:5173/?fixture=1`). The prompts and answers are fake, and laps
+played that way are saved in this browser's garage like any other, so use a private
+window if you want to keep your real history clean. It only works from a local
+checkout; see "Deploying" below.
 
 ## For agents: the CLI
 
@@ -102,7 +109,8 @@ The workflow in `.github/workflows/pages.yml` runs `npm test` on every push to
 
 The workflow publishes only `index.html`, `styles.css`, `src/` and `assets/`.
 `tests/` (including the `?fixture=1` offline fixture), `cli/`, `scripts/` and `docs/`
-are not deployed, so `?fixture=1` is a local-development feature only.
+are not deployed, so `?fixture=1` is a local-development feature only: on the
+deployed site the parameter is harmless, and the game quietly uses live data.
 
 ## Credits and licences
 

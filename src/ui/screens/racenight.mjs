@@ -5,7 +5,7 @@
 import { challengeFor, encodeChallenge, lapTime, formatLap, TIERS, TIER_INDEX, GROUPS } from '../../engine/index.mjs';
 import { h, tierLabel, tierOf, answersByTier, gemFact, shareButtons, linkBtn, challengeLink, challengeLabel, todayUTC, mixFor, randomSeed } from '../kit.mjs';
 import * as warmup from './warmup.mjs';
-import { createStage, createAnswerBar, answerTurn, waitNext } from './sector.mjs';
+import { createStage, createAnswerBar, answerTurn, waitNext, waitTap } from './sector.mjs';
 import { towerTable } from './tower.mjs';
 
 export const MIN_PLAYERS = 2;
@@ -83,11 +83,7 @@ function setup(ctx) {
       const names = slotNames([...list.querySelectorAll('input')].map((i) => i.value));
       const lap = form.querySelector('input[name=lap]:checked')?.value ?? 'daily';
       let challenge;
-      if (lap === 'daily') {
-        challenge = challengeFor({ date: todayUTC() });
-        // The prompts will be seen: a solo lap of this daily is practice from now on.
-        ctx.store.daily.start(challenge.code, { via: 'night', track: challenge.track.id, date: todayUTC(), rounds: challenge.settings.rounds });
-      }
+      if (lap === 'daily') challenge = challengeFor({ date: todayUTC() });
       else {
         const rounds = lap === 'q3' ? 3 : 5;
         challenge = challengeFor({ code: encodeChallenge({ kind: 'custom', seed: randomSeed(), groups: [...GROUPS], mix: mixFor(rounds), rounds, timer: 25 }) });
@@ -122,11 +118,12 @@ function night(ctx, { names, challenge, collisions, rounds }) {
     ctx.audio.jingle('start');
     return () => { panel.__cancel?.(); stage.destroy(); };
   });
-  // Buttons that hand the device over focus the answer box inside the tap (iOS keyboard).
-  const waitTap = (btn) => new Promise((r) => btn.addEventListener('click', () => { bar.focus(); r(); }, { once: true }));
+  // Curtain buttons get keyboard focus, and ignore clicks for a moment after they
+  // appear, so an Enter held from the previous step can't press them. "I'm X — go"
+  // focuses the answer box inside the tap, which is what lets iOS open the keyboard.
+  const curtainButton = (btn) => btn.focus({ preventScroll: true });
 
   const players = names.map((name) => ({ name, tiers: [], points: 0, answers: [] }));
-  const waitClick = (btn) => new Promise((r) => btn.addEventListener('click', r, { once: true }));
 
   (async () => {
     for (let i = 0; i < rounds.length; i++) {
@@ -146,7 +143,14 @@ function night(ctx, { names, challenge, collisions, rounds }) {
         ));
         bar.input.value = '';
         bar.setMode('idle', { placeholder: `Waiting for ${players[p].name}…` });
-        await waitTap(ready);
+        curtainButton(ready);
+        // The lap is under way once the first curtain opens: a daily's prompts are about
+        // to be seen, so solo laps of it are practice from now on. (A red-flag warm-up
+        // never gets here, so it doesn't use the daily up.)
+        if (i === 0 && p === 0 && challenge.settings.kind === 'daily') {
+          ctx.store.daily.start(challenge.code, { via: 'night', track: challenge.track.id, date: challenge.settings.date, rounds: challenge.settings.rounds });
+        }
+        await waitTap(ready, { onTap: () => bar.focus() });
         if (!ctx.alive(token)) return;
         const o = await answerTurn(ctx, panel, bar, { round, index: i, total: rounds.length, timer: challenge.settings.timer, stage, who: players[p].name });
         if (!ctx.alive(token)) return;
@@ -155,7 +159,8 @@ function night(ctx, { names, challenge, collisions, rounds }) {
         if (p < players.length - 1) {
           const hide = h('button.btn.primary', { type: 'button', 'data-act': 'locked' }, 'Hide & pass »');
           panel.replaceChildren(h('div.curtain.locked', h('h2', '🔒 Locked in'), h('p.dim', 'Your answer is hidden until the sector reveal.'), hide));
-          await waitClick(hide);
+          curtainButton(hide);
+          await waitTap(hide);
         }
       }
       if (!ctx.alive(token)) return;

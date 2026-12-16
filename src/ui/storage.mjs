@@ -6,8 +6,13 @@ import { TIERS } from '../engine/tiers.mjs';
 import { TRACKS, GROUPS } from '../engine/tracks.mjs';
 import { lapTime } from '../engine/challenge.mjs';
 
-const KEYS = { settings: 'et:settings', history: 'et:history', friends: 'et:friends', started: 'et:started' };
+const KEYS = { settings: 'et:settings', history: 'et:history', friends: 'et:friends', started: 'et:started', own: 'et:own', tab: 'et:tab' };
 const MAX_STARTED = 60;
+const MAX_OWN = 300;
+/** A started solo daily whose playing tab has not checked in for this long is settled. */
+export const STALE_MS = 90000;
+/** How often the playing tab refreshes its started marker. */
+export const HEARTBEAT_MS = 5000;
 const ROUNDS_PREFIX = 'et:rounds:';
 const MAX_HISTORY = 2000;
 const MAX_FRIENDS = 300;
@@ -87,7 +92,18 @@ export function resultFits(r) {
 
 const entryKey = (e) => `${e.challenge}|${e.date}|${e.lapMs}|${e.tiers.join('')}`;
 
-export function createStorage({ local = probe('localStorage') ?? memoryStorage(), session = probe('sessionStorage') ?? memoryStorage() } = {}) {
+/** Short random id (base36). Used for tab ids and result ownership tags. */
+export function randomId(len = 8) {
+  const bytes = new Uint8Array(len);
+  try { globalThis.crypto.getRandomValues(bytes); } catch { for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256); }
+  return Array.from(bytes, (b) => (b % 36).toString(36)).join('');
+}
+
+export function createStorage({
+  local = probe('localStorage') ?? memoryStorage(),
+  session = probe('sessionStorage') ?? memoryStorage(),
+  now = () => Date.now(),
+} = {}) {
   const read = (store, key, fallback) => {
     try {
       const raw = store.getItem(key);
@@ -184,18 +200,52 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
       for (const b of Object.values(byGroup)) b.avg = Math.round(b.points / b.sectors);
       return { streak, best, tierCounts, byGroup, laps: entries.length };
     },
-    /** True when `r` (a decoded result) is my own recorded lap under my share name. */
-    isOwnResult(r, myName) {
-      if (!r) return false;
-      const name = String(myName ?? '').trim() || 'Driver';
-      if (r.name !== name) return false;
-      const t = r.tiers.join('');
-      return list().some((e) => e.challenge === r.challenge && e.tiers.join('') === t);
-    },
     clear() { store([]); },
   };
 
+  // ---------- my own result links ----------
+  // A result code alone cannot tell two drivers apart when they share a name and
+  // tiers, so each lap's share link carries a random tag (`#r=<code>&k=<tag>`). The
+  // tag is per lap, not per device, so links from different days cannot be tied together.
+  const ownPairs = () => {
+    const raw = read(local, KEYS.own, []);
+    return Array.isArray(raw) ? raw.filter((p) => Array.isArray(p) && typeof p[0] === 'string' && typeof p[1] === 'string') : [];
+  };
+  const baseCode = (r) => encodeResult({ challenge: r.challenge, name: r.name, tiers: r.tiers });
+  const own = {
+    /** A fresh tag for a lap's share link. */
+    newTag: () => randomId(8),
+    /** Remember that this tag and result (answers ignored) are mine. */
+    remember(tag, r) {
+      if (!tag || !r) return false;
+      const code = baseCode(r);
+      const pairs = ownPairs();
+      if (pairs.some(([t, c]) => t === tag && c === code)) return true;
+      pairs.push([tag, code]);
+      return write(local, KEYS.own, pairs.slice(-MAX_OWN));
+    },
+    /**
+     * True when `r` (a decoded result) is one of my laps. With a tag, only the tag
+     * counts; a bare code (no tag) falls back to matching a code I shared.
+     */
+    is(r, tag) {
+      if (!r) return false;
+      const pairs = ownPairs();
+      if (tag) return pairs.some(([t]) => t === tag);
+      const code = baseCode(r);
+      return pairs.some(([, c]) => c === code);
+    },
+  };
+
   // ---------- daily "started" markers (close the casual replay paths) ----------
+  // Each marker names the tab playing it (a per-tab id kept in sessionStorage, so a
+  // reload keeps it) and a heartbeat time. settle() only touches markers of this tab,
+  // or ones whose tab stopped beating, so a lap in progress elsewhere is left alone.
+  let tabId = read(session, KEYS.tab, null);
+  if (typeof tabId !== 'string' || !tabId) {
+    tabId = randomId(10);
+    write(session, KEYS.tab, tabId);
+  }
   const markers = () => {
     const raw = read(local, KEYS.started, {});
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
@@ -206,20 +256,37 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
     return write(local, KEYS.started, m);
   };
   const daily = {
-    /** Mark a daily as started (first sector input opened, or chosen for race night). First start wins. */
+    tabId,
+    /** Mark a daily as started (solo "Lights out" tap, or a race-night lap under way). First start wins. */
     start(code, { track, date, groups, rounds, via = 'solo' } = {}) {
       if (!dailyDate(code)) return false;
       const m = markers();
       if (m[code]) return true;
       const n = Array.isArray(groups) ? groups.length : rounds ?? decodeChallenge(code)?.rounds ?? 7;
-      m[code] = { via: via === 'night' ? 'night' : 'solo', track, date, groups: Array.isArray(groups) ? groups : null, rounds: n, tiers: [] };
+      m[code] = {
+        via: via === 'night' ? 'night' : 'solo', track, date, groups: Array.isArray(groups) ? groups : null, rounds: n, tiers: [],
+        owner: tabId, beat: now(),
+      };
       return saveMarkers(m);
+    },
+    /** The playing tab checks in, so other tabs know the lap is still live. */
+    beat(code) {
+      const m = markers();
+      if (!m[code] || m[code].owner !== tabId) return false;
+      m[code].beat = now();
+      return saveMarkers(m);
+    },
+    /** True when a solo daily is under way in another tab that is still beating. */
+    liveElsewhere(code) {
+      const mk = markers()[code];
+      return !!mk && mk.via !== 'night' && mk.owner !== tabId && Number.isFinite(mk.beat) && now() - mk.beat <= STALE_MS;
     },
     /** Tiers played so far in a started solo daily. */
     progress(code, tiers) {
       const m = markers();
       if (!m[code]) return false;
       m[code].tiers = [...tiers];
+      if (m[code].owner === tabId) m[code].beat = now();
       return saveMarkers(m);
     },
     get(code) { return markers()[code] ?? null; },
@@ -233,7 +300,8 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
     used(code) { return history.played(code) || !!markers()[code]; },
     /**
      * Turn started-but-unfinished solo dailies into recorded laps, with Barriers for
-     * the unplayed sectors (flagged `abandoned`). Returns how many were settled.
+     * the unplayed sectors (flagged `abandoned`). Only markers this tab left behind,
+     * or whose tab has gone quiet for STALE_MS, are settled. Returns how many were settled.
      */
     settle() {
       const m = markers();
@@ -241,6 +309,9 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
       let changed = false;
       for (const [code, mk] of Object.entries(m)) {
         if (mk.via === 'night') continue;
+        const mine = mk.owner === tabId;
+        const stale = !Number.isFinite(mk.beat) || now() - mk.beat > STALE_MS;
+        if (!mine && !stale) continue;
         if (!history.played(code)) {
           const tiers = Array.from({ length: mk.rounds }, (_, i) => mk.tiers?.[i] ?? 0);
           const track = TRACKS.find((t) => t.id === mk.track) ?? TRACKS[0];
@@ -343,7 +414,7 @@ export function createStorage({ local = probe('localStorage') ?? memoryStorage()
     },
   };
 
-  return { loadSettings, saveSettings, history, daily, friends, sessionCache, exportCode, importCode };
+  return { loadSettings, saveSettings, history, daily, own, friends, sessionCache, exportCode, importCode };
 }
 
 let shared = null;

@@ -8,6 +8,7 @@ export function show(ctx) {
   const daily = challengeFor({ date: today });
   const done = ctx.store.history.list().find((e) => e.challenge === daily.code);
   const night = !done && ctx.store.daily.get(daily.code)?.via === 'night';
+  const elsewhere = !done && !night && ctx.store.daily.liveElsewhere(daily.code);
   const { streak } = ctx.store.history.stats();
 
   ctx.show((root) => {
@@ -15,6 +16,7 @@ export function show(ctx) {
     const scene = createScene(canvas, {
       track: daily.track.id,
       series: 'F1',
+      hud: false, // attract mode: the logo sits where the HUD would
       ...(ctx.settings.reducedMotion ? { reducedMotion: true } : {}),
     });
     scene.setSpeed(0.75);
@@ -31,6 +33,9 @@ export function show(ctx) {
         : night ? [
           h('p', 'Used in race night on this device. Solo laps today are practice.'),
           h('div.row', linkBtn(`#d=${today}`, 'Practice lap »'), linkBtn('#night', 'Race night')),
+        ] : elsewhere ? [
+          h('p', 'Today\'s lap is under way in another tab or window. Laps here are practice.'),
+          h('div.row', linkBtn(`#d=${today}`, 'Practice lap »')),
         ] : [
           h('p', '7 sectors. Type any correct answer: the rarer it is, the faster your lap.'),
           h('div.row', h('a.btn.primary.big', { href: `#d=${today}`, 'data-act': 'play-daily', autofocus: true }, 'Start today\'s lap »')),

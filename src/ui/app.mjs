@@ -2,8 +2,8 @@
 // Routes: # (title), #d=, #c=, #r=, #tower=a,b, #night, #build, #garage, #settings, #about
 import { challengeFor, decodeResult, encodeResult, makeSources, TIER_INDEX } from '../engine/index.mjs';
 import { createAudio } from './audio.mjs';
-import { storage, resultFits } from './storage.mjs';
-import { messageScreen, linkBtn, h, trackOf, lapOfTiers, todayUTC } from './kit.mjs';
+import { storage, resultFits, HEARTBEAT_MS } from './storage.mjs';
+import { messageScreen, linkBtn, h, trackOf, lapOfTiers, todayUTC, parseResultRef } from './kit.mjs';
 import { formatLap } from '../engine/challenge.mjs';
 import * as title from './screens/title.mjs';
 import * as warmup from './screens/warmup.mjs';
@@ -18,7 +18,10 @@ import * as about from './screens/about.mjs';
 
 const root = document.getElementById('app');
 const params = new URLSearchParams(location.search);
+// Fixture mode is a local, offline dev aid: canned data from tests/fixtures/. The
+// deployed site does not ship tests/, so ?fixture=1 there falls back to live data.
 const fixture = params.get('fixture') === '1';
+let fixtureModule = null;
 
 const ctx = {
   root,
@@ -60,13 +63,18 @@ const ctx = {
 
   /** Sources + registry for resolveChallenge (fixture mode is dev-only and offline). */
   async engineOptions() {
-    if (fixture) {
-      const fx = await import('../../tests/fixtures/ui-fixture.mjs');
-      return { src: fx.makeSrc(), registry: fx.registry };
+    if (ctx.fixture) {
+      try {
+        fixtureModule ??= await import('../../tests/fixtures/ui-fixture.mjs');
+        return { src: fixtureModule.makeSrc(), registry: fixtureModule.registry };
+      } catch {
+        ctx.fixture = false; // not shipped here (e.g. GitHub Pages): use live data
+        console.warn('ElevenTenths: ?fixture=1 is only available in a local checkout; using live data.');
+      }
     }
     return { src: makeSources({ fetch: globalThis.fetch.bind(globalThis), env: 'browser' }) };
   },
-  cacheKey: (code) => (fixture ? `fixture:${code}` : code),
+  cacheKey: (code) => (ctx.fixture ? `fixture:${code}` : code),
 
   /** Today's or past dailies only: a future daily shows "Not out yet". True when blocked. */
   blockFuture(challenge) {
@@ -92,13 +100,16 @@ const ctx = {
           challenge,
           rounds,
           practice,
-          // The daily is used up as soon as the first answer box opens.
+          // The daily is used up by the "Lights out" tap, before sector 1's prompt shows.
           onStart() {
             if (!isDaily || practice) return;
             ctx.store.daily.start(challenge.code, {
               track: challenge.track.id, date: todayUTC(), groups: rounds.map((x) => x.group),
             });
           },
+          // While the lap runs, this tab checks in so other tabs don't settle it.
+          heartbeat: isDaily && !practice ? () => ctx.store.daily.beat(challenge.code) : null,
+          heartbeatMs: HEARTBEAT_MS,
           onProgress(tiers) {
             if (isDaily && !practice) ctx.store.daily.progress(challenge.code, tiers);
           },
@@ -219,17 +230,18 @@ function route() {
       return challenge ? ctx.playLap(challenge) : damaged('challenge link');
     }
     case 'r': {
-      const res = decodeResult(val);
+      const ref = parseResultRef(val);
+      const res = decodeResult(ref.code);
       const challenge = res && resultFits(res) && challengeFor({ code: res.challenge });
       if (!res || !challenge) return damaged('result link');
       if (ctx.blockFuture(challenge)) return;
       // Your own link opened on your device is not a friend's result.
-      const own = ctx.store.history.isOwnResult(res, ctx.settings.name);
-      const friend = (own ? null : ctx.store.friends.add(val)) ?? { ...res, code: encodeResult(res) };
+      const own = ctx.store.own.is(res, ref.tag);
+      const friend = (own ? null : ctx.store.friends.add(ref.code)) ?? { ...res, code: encodeResult(res) };
       return friendIntro(friend, challenge, { own });
     }
     case 'tower':
-      return tower.show(ctx, { codes: val ? val.split(/[,\s]+/).filter(Boolean) : [] });
+      return tower.show(ctx, { codes: val ? val.split(/[,\s]+/).filter(Boolean).map((c) => parseResultRef(c)) : [] });
     case 'night':
       return racenight.show(ctx);
     case 'build':

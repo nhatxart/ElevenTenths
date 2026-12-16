@@ -17,15 +17,19 @@ const MAX_V = 60 * SEG_LEN; // world units per second at full speed
 const STEP = 1000 / 60;
 const REDUCED_MS = 250;
 const TIER_IDS = new Set(TIERS.map((t) => t.id));
+const NO_POSE = Object.freeze({});
+const PLAYER_BRAKE = Object.freeze({ ...LIVERY.player, l: C.white });
 
 function prefersReducedMotion() {
   try { return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false; } catch { return false; }
 }
 
 /**
- * createScene(canvas, {track, series, reducedMotion, manual})
+ * createScene(canvas, {track, series, reducedMotion, manual, hud})
  *   track: a TRACKS id; series: e.g. 'F1', 'WEC', 'MotoGP' (picks the car class).
  *   manual: true disables the requestAnimationFrame loop (for tests: use advance()).
+ *   hud: false hides the top bar, mini map and speed (attract mode on the title).
+ * The loop is allocation-free in steady state: per-frame scratch objects are reused.
  * Returns { setSpeed, setSector, playTier, setTowerColors, destroy, advance, renderFrame, carClass }.
  */
 export function createScene(canvas, opts = {}) {
@@ -35,6 +39,7 @@ export function createScene(canvas, opts = {}) {
   const carClass = seriesClass(opts.series);
   const reduced = opts.reducedMotion ?? prefersReducedMotion();
   const manual = !!opts.manual;
+  const hud = opts.hud !== false;
 
   canvas.width = W;
   canvas.height = H;
@@ -50,6 +55,13 @@ export function createScene(canvas, opts = {}) {
   let road = buildRoad(trackId, art, st.n);
   let raf = 0, last = 0, destroyed = false;
 
+  // Scratch objects reused every frame.
+  const emitParticle = (p) => { p.age = 0; st.particles.push(p); };
+  const fxArgs = { rng: null, last: 0, emit: emitParticle, car: { x: 0 } };
+  const overlayArgs = { reduced, state: NO_POSE };
+  const topBar = { name: info.name, sector: 0, sectors: 7, tower: st.tower, clock: 0 };
+  const miniMap = { trackId, points: art.outline, progress: 0, sectors: 7, tower: st.tower, clock: 0 };
+
   // ------------------------------------------------------------ simulation
   function finishFx() {
     const fx = st.fx;
@@ -61,13 +73,16 @@ export function createScene(canvas, opts = {}) {
 
   function step(dt) {
     st.clock += dt;
-    let pose = {};
+    let pose = NO_POSE;
     const fx = st.fx;
     if (fx) {
       const t = st.clock - fx.start;
       pose = reduced ? fx.def.still : fx.def.pose(t);
       if (!reduced) {
-        fx.def.emit(t, dt, { rng: fx.rng, last: t - dt, emit: (p) => st.particles.push({ age: 0, ...p }), car: { x: W / 2 + st.carDX } });
+        fxArgs.rng = fx.rng;
+        fxArgs.last = t - dt;
+        fxArgs.car.x = W / 2 + st.carDX;
+        fx.def.emit(t, dt, fxArgs);
       }
       if (t >= fx.duration) finishFx();
     }
@@ -89,30 +104,48 @@ export function createScene(canvas, opts = {}) {
     st.carDX = pose.carDX ?? st.carDX + (0 - st.carDX) * k;
     st.carAngle = pose.carAngle ?? st.carAngle + (0 - st.carAngle) * k;
 
-    for (const p of st.particles) {
+    // Age and move particles, compacting dead ones out in place.
+    const ps = st.particles;
+    let alive = 0;
+    for (let i = 0; i < ps.length; i++) {
+      const p = ps[i];
       p.age += dt;
       p.vy += (p.g || 0) * (dt / 1000);
       p.x += p.vx * (dt / 1000);
       p.y += p.vy * (dt / 1000);
+      if (p.age < p.life) ps[alive++] = p;
     }
-    st.particles = st.particles.filter((p) => p.age < p.life);
+    ps.length = alive;
   }
 
   // ------------------------------------------------------------ rendering
   const flagLivery = (f) => LIVERY[f] ?? LIVERY.yellow;
 
+  // Prop part lists are built once and reused (baked sprites are cached too).
+  const propParts = new WeakMap();
+  const postParts = new Map(); // '' (no flags) or flag colour -> [down, up]
+  function postFor(flags, up) {
+    let pair = postParts.get(flags);
+    if (!pair) {
+      pair = flags
+        ? [false, true].map((u) => [
+          { img: bake('post'), ox: -5 },
+          { img: bake(u ? 'marshalA' : 'marshalB'), ox: 9 },
+          { img: bake(u ? 'flagA' : 'flagB', flagLivery(flags)), ox: 17.5, oy: u ? -12 : -9 },
+        ])
+        : [0, 1].map(() => [{ img: bake('post'), ox: -5 }, { img: bake('marshalC'), ox: 9 }]);
+      postParts.set(flags, pair);
+    }
+    return pair[up ? 1 : 0];
+  }
   function resolveProp(prop) {
     if (prop.kind === 'post') {
-      const flags = st.pose.flags;
-      if (!flags) return [{ img: bake('post'), ox: -5 }, { img: bake('marshalC'), ox: 9 }];
-      const up = reduced || Math.floor(st.clock / 180) % 2 === 0;
-      return [
-        { img: bake('post'), ox: -5 },
-        { img: bake(up ? 'marshalA' : 'marshalB'), ox: 9 },
-        { img: bake(up ? 'flagA' : 'flagB', flagLivery(flags)), ox: 17.5, oy: up ? -12 : -9 },
-      ];
+      const flags = st.pose.flags || '';
+      return postFor(flags, !!flags && (reduced || Math.floor(st.clock / 180) % 2 === 0));
     }
-    return [{ img: bake(prop.kind, LIVERY.plain, !!prop.flip) }];
+    let parts = propParts.get(prop);
+    if (!parts) { parts = [{ img: bake(prop.kind, LIVERY.plain, !!prop.flip) }]; propParts.set(prop, parts); }
+    return parts;
   }
 
   function drawParticle(p) {
@@ -161,12 +194,12 @@ export function createScene(canvas, opts = {}) {
       const at = placeAt(frame, z, pose.ai.offset);
       if (at) drawScaled(ctx, bake(carClass, pose.ai.brake ? LIVERY.aiBrake : LIVERY.ai), at.x, at.y, at.scale, at.clip);
     }
-    for (const p of st.particles) if (p.kind === 'smoke') drawParticle(p);
+    const ps = st.particles;
+    for (let i = 0; i < ps.length; i++) if (ps[i].kind === 'smoke') drawParticle(ps[i]);
 
     const bounce = !reduced && st.speed > 0.05 && Math.floor(st.clock / 70) % 2 ? 1 : 0;
-    const livery = pose.brake ? { ...LIVERY.player, l: C.white } : LIVERY.player;
-    drawCar(bake(carClass, livery), W / 2 + st.carDX, CAR_Y - bounce, st.carAngle);
-    for (const p of st.particles) if (p.kind !== 'smoke') drawParticle(p);
+    drawCar(bake(carClass, pose.brake ? PLAYER_BRAKE : LIVERY.player), W / 2 + st.carDX, CAR_Y - bounce, st.carAngle);
+    for (let i = 0; i < ps.length; i++) if (ps[i].kind !== 'smoke') drawParticle(ps[i]);
 
     if (pose.lamp != null) drawLamp(pose.lamp);
     if (pose.tint != null) dither(ctx, pose.tint, Math.floor(st.clock / 50));
@@ -178,11 +211,24 @@ export function createScene(canvas, opts = {}) {
     }
     ctx.restore();
 
-    if (st.fx) st.fx.def.overlay(ctx, st.clock - st.fx.start, { reduced, state: pose });
-    drawTopBar(ctx, { name: info.name, sector: st.sector, sectors: st.n, tower: st.tower, clock: st.clock });
-    const f = 0.97 * (1 - Math.exp(-st.sectorDist / (BLOCK * SEG_LEN * 2)));
+    if (st.fx) {
+      overlayArgs.state = pose;
+      st.fx.def.overlay(ctx, st.clock - st.fx.start, overlayArgs);
+    }
+    if (!hud) {
+      // No top bar: extend the top sky band over the rows it would cover.
+      ctx.fillStyle = PAL[art.sky[0][0]];
+      ctx.fillRect(0, 0, W, 12);
+      return;
+    }
+    topBar.sector = st.sector; topBar.sectors = st.n; topBar.tower = st.tower; topBar.clock = st.clock;
+    drawTopBar(ctx, topBar);
     // The tier banner crosses the sky, so the mini map steps aside while an effect plays.
-    if (!st.fx) drawMiniMap(ctx, { trackId, points: art.outline, progress: (st.sector + f) / st.n, sectors: st.n, tower: st.tower, clock: st.clock });
+    if (!st.fx) {
+      const f = 0.97 * (1 - Math.exp(-st.sectorDist / (BLOCK * SEG_LEN * 2)));
+      miniMap.progress = (st.sector + f) / st.n; miniMap.sectors = st.n; miniMap.tower = st.tower; miniMap.clock = st.clock;
+      drawMiniMap(ctx, miniMap);
+    }
     drawSpeed(ctx, st.speed);
   }
 
@@ -233,7 +279,7 @@ export function createScene(canvas, opts = {}) {
       return new Promise((resolve) => {
         const duration = reduced ? REDUCED_MS : def.duration;
         st.fx = { def, start: st.clock, duration, resolve, rng: makeRng(hash32(tierId)) };
-        st.particles = [];
+        st.particles.length = 0;
         // Safety net: a hidden tab pauses requestAnimationFrame; never leave callers hanging.
         if (!manual) st.fx.timer = setTimeout(() => { if (st.fx?.resolve === resolve) finishFx(); }, duration + 1500);
       });

@@ -7,15 +7,33 @@ import { W, H } from './road.mjs';
 
 const MAP = { x: 262, y: 14, w: 55, h: 42 };
 
+// Strings the HUD draws every frame, built once so a frame allocates nothing.
+const upperCache = new Map();
+const upper = (name) => {
+  let u = upperCache.get(name);
+  if (u === undefined) { u = String(name).toUpperCase(); upperCache.set(name, u); }
+  return u;
+};
+const sectorLabels = new Map();
+const sectorLabel = (i, n) => {
+  const k = i * 100 + n;
+  let l = sectorLabels.get(k);
+  if (l === undefined) { l = `▸ S${i + 1}/${n}`; sectorLabels.set(k, l); }
+  return l;
+};
+const NUMBERS = Array.from({ length: 100 }, (_, i) => String(i));
+const START = [0, 0];
+const DOT = [0, 0];
+const KMH = Array.from({ length: 313 }, (_, i) => String(i).padStart(3, ' '));
+
 /** Top bar: "SUZUKA ▸ S3/7" and one box per sector coloured by its tier. */
 export function drawTopBar(ctx, { name, sector, sectors, tower, clock }) {
   ctx.fillStyle = PAL[C.ink];
   ctx.fillRect(0, 0, W, 11);
   ctx.fillStyle = PAL[C.indigo];
   ctx.fillRect(0, 11, W, 1);
-  const label = String(name).toUpperCase();
-  const lw = drawText(ctx, label, 3, 2, C.white);
-  drawText(ctx, `▸ S${sector + 1}/${sectors}`, 3 + lw + 5, 2, C.yellow);
+  const lw = drawText(ctx, upper(name), 3, 2, C.white);
+  drawText(ctx, sectorLabel(sector, sectors), 3 + lw + 5, 2, C.yellow);
   const bw = 11, gap = 1;
   const x0 = W - 2 - sectors * (bw + gap) + gap;
   for (let i = 0; i < sectors; i++) {
@@ -29,7 +47,7 @@ export function drawTopBar(ctx, { name, sector, sectors, tower, clock }) {
       ctx.fillRect(x, 1, bw, 1); ctx.fillRect(x, 9, bw, 1);
       ctx.fillRect(x, 1, 1, 9); ctx.fillRect(x + bw - 1, 1, 1, 9);
     }
-    const n = String(i + 1);
+    const n = NUMBERS[i + 1] ?? String(i + 1);
     drawText(ctx, n, x + ((bw - measureText(n)) >> 1), 2, tier ? C.ink : current ? C.white : C.indigo);
   }
 }
@@ -64,20 +82,22 @@ export function drawMiniMap(ctx, { trackId, points, progress, sectors, tower, cl
   ctx.fillStyle = PAL[C.indigo];
   ctx.fillRect(MAP.x, MAP.y, MAP.w, 1); ctx.fillRect(MAP.x, MAP.y + MAP.h - 1, MAP.w, 1);
   ctx.fillRect(MAP.x, MAP.y, 1, MAP.h); ctx.fillRect(MAP.x + MAP.w - 1, MAP.y, 1, MAP.h);
-  for (const p of mapPixels(trackId, points)) {
+  const pixels = mapPixels(trackId, points);
+  for (let i = 0; i < pixels.length; i++) {
+    const p = pixels[i];
     const tier = tower[Math.min(sectors - 1, Math.floor(p.u * sectors))];
     ctx.fillStyle = PAL[tier ? TIER_COLOR[tier] : C.silver];
     ctx.fillRect(p.x, p.y, 1, 1);
   }
   // start line
-  const s = pointAt(points, 0);
+  const s = pointAt(points, 0, undefined, START);
   const sx = MAP.x + 3 + Math.round(s[0] * (MAP.w - 7)), sy = MAP.y + 3 + Math.round(s[1] * (MAP.h - 7));
   ctx.fillStyle = PAL[C.white];
   ctx.fillRect(sx - 1, sy - 1, 3, 3);
   ctx.fillStyle = PAL[C.ink];
   ctx.fillRect(sx, sy, 1, 1);
   // car dot
-  const [cx, cy] = pointAt(points, progress);
+  const [cx, cy] = pointAt(points, progress, undefined, DOT);
   const dx = MAP.x + 3 + Math.round(cx * (MAP.w - 7)), dy = MAP.y + 3 + Math.round(cy * (MAP.h - 7));
   ctx.fillStyle = PAL[C.ink];
   ctx.fillRect(dx - 2, dy - 2, 4, 4);
@@ -87,7 +107,8 @@ export function drawMiniMap(ctx, { trackId, points, progress, sectors, tower, cl
 
 /** Speed readout bottom-left. */
 export function drawSpeed(ctx, speed) {
-  const kmh = String(Math.round(speed * 312)).padStart(3, ' ');
+  const v = Math.max(0, Math.min(312, Math.round(speed * 312)));
+  const kmh = KMH[v];
   drawTextOutlined(ctx, kmh, 4, H - 19, C.white, C.ink, 2);
   drawTextOutlined(ctx, 'KM/H', 42, H - 11, C.yellow, C.ink);
 }

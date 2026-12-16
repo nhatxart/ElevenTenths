@@ -489,12 +489,28 @@ export function spriteSize(def) {
 }
 
 const bakeCache = new Map();
+// Fast path for the per-frame calls: livery object -> name -> [plain, flipped]. No
+// strings are built when the same livery object is passed again.
+const byLivery = new WeakMap();
 
 /**
  * Bake a sprite to an offscreen canvas (cached per sprite + livery + flip).
  * `doc` defaults to the global document (browser only).
  */
 export function bake(name, livery = LIVERY.plain, flip = false, doc = globalThis.document) {
+  let names = byLivery.get(livery);
+  const pair = names?.get(name);
+  const hit = pair?.[flip ? 1 : 0];
+  if (hit) return hit;
+  const c = bakeSlow(name, livery, flip, doc);
+  if (!names) { names = new Map(); byLivery.set(livery, names); }
+  const p = names.get(name) ?? [null, null];
+  p[flip ? 1 : 0] = c;
+  names.set(name, p);
+  return c;
+}
+
+function bakeSlow(name, livery, flip, doc) {
   const key = `${name}|${JSON.stringify(livery)}|${flip}`;
   let c = bakeCache.get(key);
   if (c) return c;

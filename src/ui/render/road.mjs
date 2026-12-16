@@ -92,10 +92,16 @@ function segAt(road, block, next, i) {
  * Draw the road. `view` = {block, next, pos} where pos is the camera's world z
  * inside the block. Returns the projected segments (near to far) for sprites.
  */
+// Projected segments are written into a reused pool, so drawing a frame allocates
+// nothing. The returned frame is only valid until the next drawRoad call.
+const POOL = Array.from({ length: DRAW }, () => ({ seg: null, z1: 0, z2: 0, p1: { x: 0, y: 0, w: 0 }, p2: { x: 0, y: 0, w: 0 }, clip: 0, scale: 0 }));
+const FRAME = { segs: [], playerCurve: 0 };
+
 export function drawRoad(ctx, road, view) {
   const base = Math.floor(view.pos / SEG_LEN);
   const frac = (view.pos % SEG_LEN) / SEG_LEN;
-  const at = (n) => segAt(road, view.block, view.next, base + n);
+  const { block, next } = view;
+  const at = (n) => segAt(road, block, next, base + n);
 
   // Camera height follows the road under the player car.
   const pz = view.pos + PLAYER_Z;
@@ -110,7 +116,8 @@ export function drawRoad(ctx, road, view) {
   let x = 0;
   let dx = -at(0).curve * frac;
   let maxy = H;
-  const out = [];
+  const out = FRAME.segs;
+  out.length = 0;
   for (let n = 0; n < DRAW; n++) {
     const seg = at(n);
     const z1 = (n - frac) * SEG_LEN;
@@ -122,16 +129,19 @@ export function drawRoad(ctx, road, view) {
     if (z1 < 40) continue;
     const s1 = FOCAL / z1;
     const s2 = FOCAL / z2;
-    const p1 = { x: W / 2 + x1 * s1, y: HORIZON + (camY - seg.y) * s1, w: ROAD_W * s1 };
-    const p2 = { x: W / 2 + x2 * s2, y: HORIZON + (camY - at(n + 1).y) * s2, w: ROAD_W * s2 };
-    const clip = maxy;
-    out.push({ seg, z1, z2, p1, p2, clip, scale: s1 });
+    const rec = POOL[out.length];
+    const { p1, p2 } = rec;
+    p1.x = W / 2 + x1 * s1; p1.y = HORIZON + (camY - seg.y) * s1; p1.w = ROAD_W * s1;
+    p2.x = W / 2 + x2 * s2; p2.y = HORIZON + (camY - at(n + 1).y) * s2; p2.w = ROAD_W * s2;
+    rec.seg = seg; rec.z1 = z1; rec.z2 = z2; rec.clip = maxy; rec.scale = s1;
+    out.push(rec);
     if (p2.y >= maxy || p2.y >= p1.y) continue;
     const band = Math.floor((base + n) / RUMBLE) % 2;
     drawRows(ctx, p1, p2, maxy, band);
     maxy = Math.max(p2.y, HORIZON);
   }
-  return { segs: out, playerCurve: at(pi).curve };
+  FRAME.playerCurve = at(pi).curve;
+  return FRAME;
 }
 
 function drawRows(ctx, p1, p2, maxy, band) {

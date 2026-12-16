@@ -25,7 +25,7 @@ const G = {
   P: '####. #...# #...# ####. #.... #.... #....',
   Q: '.###. #...# #...# #...# #.#.# #..#. .##.#',
   R: '####. #...# #...# ####. #.#.. #..#. #...#',
-  S: '.#### #.... #.... .###. ....# ....# ####.',
+  S: '.###. #...# #.... .###. ....# #...# .###.', // round shoulders, so it never reads as 5
   T: '##### ..#.. ..#.. ..#.. ..#.. ..#.. ..#..',
   U: '#...# #...# #...# #...# #...# #...# .###.',
   V: '#...# #...# #...# #...# #...# .#.#. ..#..',
@@ -95,9 +95,24 @@ export function normalizeText(text) {
     .map((c) => (RUNS[c] ? c : '\u0000'));
 }
 
+// HUD text repeats every frame: keep each string's glyph runs, so drawing it again
+// allocates nothing. Bounded, since a few strings (names, numbers) cover the HUD.
+const glyphCache = new Map();
+const GLYPH_CACHE_MAX = 512;
+function glyphsOf(text) {
+  const key = typeof text === 'string' ? text : String(text);
+  let g = glyphCache.get(key);
+  if (!g) {
+    if (glyphCache.size >= GLYPH_CACHE_MAX) glyphCache.clear();
+    g = normalizeText(key).map((c) => RUNS[c]);
+    glyphCache.set(key, g);
+  }
+  return g;
+}
+
 /** Width in pixels of `text` drawn at `scale`. */
 export function measureText(text, scale = 1) {
-  const n = normalizeText(text).length;
+  const n = glyphsOf(text).length;
   return n ? (n * ADVANCE - 1) * scale : 0;
 }
 
@@ -106,20 +121,24 @@ export function drawText(ctx, text, x, y, color, scale = 1) {
   ctx.fillStyle = col(color);
   let cx = Math.round(x);
   const cy = Math.round(y);
-  for (const ch of normalizeText(text)) {
-    const rows = RUNS[ch];
+  const glyphs = glyphsOf(text);
+  for (let i = 0; i < glyphs.length; i++) {
+    const rows = glyphs[i];
     for (let r = 0; r < GLYPH_H; r++) {
-      for (const [s, len] of rows[r]) ctx.fillRect(cx + s * scale, cy + r * scale, len * scale, scale);
+      const runs = rows[r];
+      for (let k = 0; k < runs.length; k++) ctx.fillRect(cx + runs[k][0] * scale, cy + r * scale, runs[k][1] * scale, scale);
     }
     cx += ADVANCE * scale;
   }
   return cx - Math.round(x) - scale;
 }
 
+const NEIGHBOURS = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+
 /** Text with a 1-step outline (all 8 neighbours) for legibility over busy art. */
 export function drawTextOutlined(ctx, text, x, y, color, outline = 0, scale = 1) {
-  for (const [dx, dy] of [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]]) {
-    drawText(ctx, text, x + dx * scale, y + dy * scale, outline, scale);
+  for (let i = 0; i < NEIGHBOURS.length; i++) {
+    drawText(ctx, text, x + NEIGHBOURS[i][0] * scale, y + NEIGHBOURS[i][1] * scale, outline, scale);
   }
   return drawText(ctx, text, x, y, color, scale);
 }

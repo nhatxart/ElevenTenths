@@ -6,6 +6,8 @@ import { createScene } from '../render/scene.mjs';
 import { h, tierLabel, tierOf, answersByTier, gemFact, challengeLabel } from '../kit.mjs';
 
 export const PREVIEW_MS = 3000;
+/** Submits (Enter) right after a reveal appears are ignored, so a double Enter or key repeat can't skip it. */
+export const REVEAL_GUARD_MS = 600;
 const ENGINE_HZ = 10;
 
 /** Canvas stage with the scene and a throttled engine sound. */
@@ -71,6 +73,8 @@ export function createAnswerBar() {
     focus() { if (document.activeElement !== input) input.focus({ preventScroll: true }); },
   };
   form.addEventListener('submit', (ev) => { ev.preventDefault(); bar.onSubmit?.(input.value); });
+  // A held Enter key never submits twice.
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.repeat) ev.preventDefault(); });
   pass.addEventListener('click', () => bar.onPass?.());
   bar.setMode('idle', { placeholder: 'Waiting for the lights…' });
   return bar;
@@ -134,6 +138,9 @@ export function answerTurn(ctx, slot, bar, { round, index, total, timer, stage, 
 
     function start() {
       stage?.setSpeed(0.85);
+      // Text typed while reading would be a head start on the clock: clear it. Setting
+      // the value keeps focus, so the phone keyboard stays up.
+      bar.input.value = '';
       bar.setMode('answer', { placeholder: 'Type any correct answer', canPass: true });
       bar.feedback.textContent = '';
       onOpen?.();
@@ -176,16 +183,36 @@ export function answerTurn(ctx, slot, bar, { round, index, total, timer, stage, 
 
 /**
  * Wait for "next": the Next button or Enter in the bar. The button handler focuses
- * the input inside the tap, so the keyboard comes back for the next sector.
+ * the input inside the tap, so the keyboard comes back for the next sector. Enter is
+ * ignored for REVEAL_GUARD_MS after the reveal appears.
  */
-export function waitNext(bar, button, label) {
+export function waitNext(bar, button, label, { guardMs = REVEAL_GUARD_MS } = {}) {
   bar.input.value = '';
   bar.setMode('reveal', { placeholder: `Enter: ${label}`, goLabel: 'NEXT' });
+  const armed = performance.now() + guardMs;
   return new Promise((resolve) => {
     const go = () => { bar.onSubmit = null; button.removeEventListener('click', click); resolve(); };
     const click = () => { bar.focus(); go(); };
     button.addEventListener('click', click);
-    bar.onSubmit = go;
+    bar.onSubmit = () => { if (performance.now() >= armed) go(); };
+  });
+}
+
+/**
+ * Resolve on a click of `button`. Keyboard presses (click detail 0) in the first
+ * `guardMs` are ignored, so an Enter held or doubled from the previous step can't
+ * press it; real taps always count. `onTap` runs inside the click handler.
+ */
+export function waitTap(button, { guardMs = REVEAL_GUARD_MS, onTap } = {}) {
+  const armed = performance.now() + guardMs;
+  return new Promise((resolve) => {
+    const click = (ev) => {
+      if (ev.detail === 0 && performance.now() < armed) { ev.preventDefault(); return; }
+      button.removeEventListener('click', click);
+      onTap?.();
+      resolve();
+    };
+    button.addEventListener('click', click);
   });
 }
 
@@ -204,8 +231,11 @@ export function revealView(round, { input, result }, { points = result.points, n
   );
 }
 
-/** Solo lap. Calls onStart() when the first box opens, onProgress(tiers), onFinish({...}). */
-export function show(ctx, { challenge, rounds, practice, onStart, onProgress, onFinish }) {
+/**
+ * Solo lap. Calls onStart() on the "Lights out" tap, heartbeat() every heartbeatMs
+ * while the lap runs, onProgress(tiers) after each sector and onFinish({...}).
+ */
+export function show(ctx, { challenge, rounds, practice, onStart, heartbeat, heartbeatMs = 5000, onProgress, onFinish }) {
   let stage;
   let slot;
   let bar;
@@ -221,9 +251,10 @@ export function show(ctx, { challenge, rounds, practice, onStart, onProgress, on
       ),
       h('div.play-panel', slot, bar.el),
     ));
-    return () => { slot.__cancel?.(); stage.destroy(); };
+    return () => { clearInterval(beat); slot.__cancel?.(); stage.destroy(); };
   });
 
+  let beat = 0;
   const tiers = [];
   const answers = [];
   let score = 0;
@@ -240,13 +271,15 @@ export function show(ctx, { challenge, rounds, practice, onStart, onProgress, on
     lights.focus({ preventScroll: true });
     await new Promise((r) => lights.addEventListener('click', () => { bar.focus(); r(); }, { once: true }));
     if (!ctx.alive(token)) return;
+    // The tap commits to the lap: sector 1's prompt is about to show.
+    onStart?.();
+    if (heartbeat) beat = setInterval(heartbeat, heartbeatMs);
     ctx.audio.jingle('start');
     for (let i = 0; i < rounds.length; i++) {
       if (!ctx.alive(token)) return;
       stage.scene.setSector(i, rounds.length);
       const outcome = await answerTurn(ctx, slot, bar, {
         round: rounds[i], index: i, total: rounds.length, timer: challenge.settings.timer, stage,
-        onOpen: i === 0 ? onStart : undefined,
       });
       if (!ctx.alive(token)) return;
       const tierId = outcome.result.ok ? outcome.result.tier : 'barriers';
@@ -265,6 +298,7 @@ export function show(ctx, { challenge, rounds, practice, onStart, onProgress, on
       await waitNext(bar, next, last ? 'chequered flag' : 'next sector');
     }
     if (!ctx.alive(token)) return;
+    clearInterval(beat);
     ctx.audio.jingle('finish');
     onFinish({ tiers, answers, score, lapMs: lapTime(score, rounds.length, challenge.track) });
   })();
