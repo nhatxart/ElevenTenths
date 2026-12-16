@@ -2,13 +2,35 @@
 
 const MAX_INPUT = 256;
 
+// Letters that NFKD leaves whole (no combining mark to strip), spelt the way people type them.
+const FOLD = { 'ø': 'o', 'ł': 'l', 'æ': 'ae', 'œ': 'oe', 'ß': 'ss', 'đ': 'd', 'þ': 'th', 'ı': 'i' };
+const FOLD_RE = new RegExp(`[${Object.keys(FOLD).join('')}]`, 'g');
+const COMBINING_RE = /[\u0300-\u036f]/g;
+
+// Lower case, no accents, "&" spelt out. Punctuation is left for tokenize to split on.
+const fold = (s) => String(s ?? '')
+  .normalize('NFKD')
+  .replace(COMBINING_RE, '')
+  .toLowerCase()
+  .replace(FOLD_RE, (c) => FOLD[c])
+  .replace(/&/g, ' and ');
+
+// Whole tokens that are another spelling of a canonical token. Roman numerals II-XX become
+// digits ("Gran Turismo IV" = "Gran Turismo 4"); V and X stay letters (V8, V-Series, X Games).
+const ROMAN = ['ii', 'iii', 'iv', null, 'vi', 'vii', 'viii', 'ix', null, 'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi',
+  'xvii', 'xviii', 'xix', 'xx'];
+const CANON = new Map([['jnr', 'jr'], ['snr', 'sr']]);
+ROMAN.forEach((r, i) => { if (r) CANON.set(r, String(i + 2)); });
+
+// Word tokens in canonical spelling ("McLaren 720S" -> ["mclaren", "720s"]).
+const tokenize = (s) => fold(s).split(/[^a-z0-9]+/).filter(Boolean).map((t) => CANON.get(t) ?? t);
+
+// Could the folded text hold a token that CANON rewrites? (Fast path: most names have none.)
+const MAYBE_CANON = /(?<![a-z0-9])(?:[ivx]{2,5}|jnr|snr)(?![a-z0-9])/;
+
 export function normalize(s) {
-  return String(s ?? '')
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/&/g, 'and')
-    .replace(/[^a-z0-9]/g, '');
+  const f = fold(s);
+  return MAYBE_CANON.test(f) ? tokenize(f).join('') : f.replace(/[^a-z0-9]/g, '');
 }
 
 const stripParen = (s) => String(s ?? '').replace(/\s*\([^)]*\)\s*/g, ' ').trim();
@@ -41,6 +63,8 @@ const isGenericPhrase = (p) => String(p).split(/\s+/).filter(Boolean).every((w) 
   const n = normalize(w);
   return !n || GENERIC.has(n) || /^\d+$/.test(n);
 });
+// "Title: Subtitle" or "Title - Subtitle" (hyphen, en or em dash with spaces around it).
+const SUBTITLE_RE = /^(.+?)(?::\s+|\s+[\u2013\u2014-]\s+)(.+)$/;
 const EDITION_RE = /^(a-spec|prologue|remastered|deluxe|gold|edition|ultimate|complete|special)/i;
 const ENDS_NUMBERED = /(?:\d|\b(?:[IVXLC]{2,}|[IVX]))$/;
 
@@ -63,7 +87,7 @@ export function autoAliases(answer, wiki, { surname = true } = {}) {
     }
   };
   addStripped(base);
-  const sub = /^(.+?)(?::\s+|\s+[\u2013\u2014-]\s+)(.+)$/.exec(base);
+  const sub = SUBTITLE_RE.exec(base);
   if (sub) {
     const before = sub[1].trim();
     const rest = sub[2].trim();
@@ -104,42 +128,40 @@ const allowance = (len) => (len < 4 ? 0 : len < 8 ? 1 : 2);
 const pop = (a) => a.popularity ?? 0;
 const miss = (input) => ({ ok: false, input, tier: 'barriers', points: 0, corrected: false });
 
-// Word tokens in normalized spelling ("McLaren 720S" -> ["mclaren", "720s"]).
-const tokenize = (s) => String(s ?? '')
-  .normalize('NFKD')
-  .replace(/[̀-ͯ]/g, '')
-  .toLowerCase()
-  .replace(/&/g, ' and ')
-  .split(/[^a-z0-9]+/)
-  .filter(Boolean);
+const hasDigit = (t) => /\d/.test(t);
+// Key tokens a typo must never change: anything with a digit ("963", "570s", "t16", "2024") and
+// short codes with no vowel ("DFR", "GT", "Jr"; y counts as a vowel, so "Rhys" is a word).
+// Changing one of these names a different car, game, year or person.
+const isProtected = (t) => hasDigit(t) || (t.length <= 4 && /^[a-z]+$/.test(t) && !/[aeiouy]/.test(t));
 
-// Tokens a typo must never change: anything with a digit ("963", "570s", "t16", "2024") and short
-// all-consonant codes ("DFR", "GT"). Changing one of these names a different car, game or year.
-const isProtected = (t) => /\d/.test(t) || (t.length <= 4 && /^[a-z]+$/.test(t) && !/[aeiou]/.test(t));
-
-// Is token A[i] matched exactly in B, allowing for spacing ("GT 5" vs "GT5", "720 S" vs "720S")?
-// True when some run of up to 3 adjacent tokens around A[i] spells the same as a run in B.
-function matchedIn(A, i, B) {
+// Every run of up to 3 adjacent tokens, joined: lets "GT 5" meet "GT5" and "720 S" meet "720S".
+function runsOf(T) {
   const runs = new Set();
-  for (let s = 0; s < B.length; s++) for (let e = s; e < Math.min(B.length, s + 3); e++) runs.add(B.slice(s, e + 1).join(''));
+  for (let s = 0; s < T.length; s++) for (let e = s; e < Math.min(T.length, s + 3); e++) runs.add(T.slice(s, e + 1).join(''));
+  return runs;
+}
+
+// Is token A[i] matched exactly in B (given as runsOf(B)), allowing for spacing?
+function matchedIn(A, i, runs) {
   for (let s = Math.max(0, i - 2); s <= i; s++) {
     for (let e = i; e < Math.min(A.length, s + 3); e++) if (runs.has(A.slice(s, e + 1).join(''))) return true;
   }
   return false;
 }
 
-const SUBTITLE_RE = /^(.+?)(?::\s+|\s+[–—-]\s+)(.+)$/;
-
-// May an input be fuzzily corrected to this key? Every protected token on either side must have
-// an exact counterpart on the other. One conservative exception: the input may leave out the
-// key's number when the key has a real subtitle and the input names that subtitle in full
-// ("Asphalt Airborne" for "Asphalt 8: Airborne"). Edition tags do not count as subtitles.
-function fuzzyAllowed(inTok, keyRaw) {
+// May an input be fuzzily corrected to this key? Every number in the input, and every protected
+// key token, must have an exact counterpart on the other side. Short letter-only input tokens are
+// not protected, so "Grand Prx" and "Mx Verstappen" still count as typos. One conservative
+// exception: the input may leave out the key's number when the key has a real subtitle and the
+// input names that subtitle in full ("Asphalt Airborne" for "Asphalt 8: Airborne"). Edition tags
+// do not count as subtitles.
+function fuzzyAllowed(inTok, inRuns, keyRaw) {
   const keyTok = tokenize(keyRaw);
-  for (let i = 0; i < inTok.length; i++) if (isProtected(inTok[i]) && !matchedIn(inTok, i, keyTok)) return false;
-  const missing = keyTok.filter((t, i) => isProtected(t) && !matchedIn(keyTok, i, inTok));
+  const keyRuns = runsOf(keyTok);
+  for (let i = 0; i < inTok.length; i++) if (hasDigit(inTok[i]) && !matchedIn(inTok, i, keyRuns)) return false;
+  const missing = keyTok.filter((t, i) => isProtected(t) && !matchedIn(keyTok, i, inRuns));
   if (!missing.length) return true;
-  if (inTok.some(isProtected)) return false;
+  if (inTok.some(hasDigit)) return false;
   const sub = SUBTITLE_RE.exec(stripParen(keyRaw));
   if (!sub || EDITION_RE.test(sub[2].trim())) return false;
   const before = new Set(tokenize(sub[1]));
@@ -195,6 +217,7 @@ export function judge(round, input) {
   if (trimmed.split(/\s+/).every((w) => GENERIC.has(normalize(w)))) return miss(raw);
 
   // 4. Fuzzy: a small edit distance, and never across a changed number or short code.
+  const inRuns = runsOf(inTok);
   best = null;
   let bestDist = Infinity;
   for (const { a, keys } of candidates) {
@@ -202,7 +225,7 @@ export function judge(round, input) {
     for (const [k, kRaw] of keys) {
       const lim = allowance(Math.min(n.length, k.length));
       const dist = levenshtein(n, k, lim);
-      if (dist <= lim && dist < d && fuzzyAllowed(inTok, kRaw)) d = dist;
+      if (dist <= lim && dist < d && fuzzyAllowed(inTok, inRuns, kRaw)) d = dist;
     }
     if (d < bestDist || (d === bestDist && best && pop(a) > pop(best))) {
       if (d !== Infinity) { bestDist = d; best = a; }

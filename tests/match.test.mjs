@@ -264,3 +264,73 @@ test('a year plus a yearless alias matches the answer of that year only', () => 
   rejects(r, '2023 Monaco GP');
   accepts(r, '2024 Monaco GP', '2024 Monaco Grand Prix');
 });
+
+// --- Review fix round 1 ---
+
+test('fuzzy: ordinary typos in short words are corrected (only digit tokens are protected on input)', () => {
+  accepts(one('2023 Monaco Grand Prix'), '2023 Monaco Grand Prx', '2023 Monaco Grand Prix');
+  accepts(one('Rhys Millen'), 'Ryhs Millen', 'Rhys Millen');
+  accepts(one('Max Verstappen'), 'Mx Verstappen', 'Max Verstappen');
+});
+
+test('Jnr / Snr are the same suffix as Jr / Sr, and Jr is never Sr', () => {
+  accepts(one('Dale Earnhardt Jr.'), 'Dale Earnhardt Jnr', 'Dale Earnhardt Jr.');
+  accepts(one('Al Unser Jr.'), 'Al Unser Jnr', 'Al Unser Jr.');
+  assert.equal(normalize('Al Unser Snr'), normalize('Al Unser Sr.'));
+  rejects(one('Dale Earnhardt Jr.'), 'Dale Earnhardt Sr');
+  rejects(one('Al Unser Jr.'), 'Al Unser Snr');
+});
+
+test('letters NFKD cannot strip are folded, not split into codes', () => {
+  assert.equal(normalize('Marco Sørensen'), 'marcosorensen');
+  assert.equal(normalize('Bjørn Waldegaard'), 'bjornwaldegaard');
+  assert.equal(normalize('Łukasz Æsir Œuvre Straße Đorđe Þór Kıvanç'), 'lukaszaesiroeuvrestrassedordethorkivanc');
+  for (const [answer, typed] of [['Marco Sørensen', 'Marco Sorensen'], ['Bjørn Waldegaard', 'Bjorn Waldegaard'],
+    ['Marco Sørensen', 'Marco Sorensn'], ['Bjørn Waldegaard', 'Bjorn Waldegard']]) {
+    accepts(one(answer), typed, answer);
+  }
+});
+
+test('standalone roman numerals II-XX read as numbers', () => {
+  assert.equal(normalize('Gran Turismo IV'), normalize('Gran Turismo 4'));
+  assert.equal(normalize('Lancer Evolution IX'), normalize('Lancer Evolution 9'));
+  accepts(one('Gran Turismo 4'), 'Gran Turismo IV', 'Gran Turismo 4');
+  accepts(one('Gran Turismo 4'), 'Gran Turismmo IV', 'Gran Turismo 4');
+  rejects(one('Gran Turismo 4'), 'Gran Turismo III');
+  rejects(one('Gran Turismo 4'), 'Gran Turismo V');
+  // Not numerals: single V / I / X, or letters inside a word or code.
+  assert.equal(normalize('V8'), 'v8');
+  assert.equal(normalize('Group C'), 'groupc');
+  assert.equal(normalize('I'), 'i');
+  assert.equal(normalize('Mazda MX-5'), 'mazdamx5');
+  assert.equal(normalize('X Games'), 'xgames');
+  assert.equal(normalize('V-Series'), 'vseries');
+  assert.equal(normalize('Nissan GT-R'), 'nissangtr');
+  assert.equal(normalize('Vixen Civic'), 'vixencivic');
+});
+
+test('all beta wrong-accepts stay rejected', () => {
+  rejects(one('McLaren 720S'), 'McLaren 570S');
+  rejects(one('Porsche 963'), 'Porsche 962');
+  rejects(one('Cosworth DFR'), 'Cosworth DFW');
+  rejects(one('Mario Kart 8'), 'Mario Kart 9');
+  rejects(one('Daytona USA'), 'Daytona USA 3');
+  rejects(one('Asphalt 8: Airborne'), 'Asphalt 10');
+  rejects(one('2023 Monaco Grand Prix', { aliases: ['2023 Monaco GP', 'Monaco 2023'] }), '2025 Monaco');
+  rejects(one('Team 7'), 'Team 8');
+});
+
+test('performance: a 600-answer round judges many inputs quickly', () => {
+  const answers = [];
+  const word = (i) => Array.from(String(i).padStart(3, '0'), (d) => 'bcdfghklmn'[d] + 'aeiou'[d % 5]).join('');
+  for (let i = 0; i < 600; i++) answers.push(mk(`${word(i)}ton Racer ${900 + i} GT${i % 7}`));
+  const r = { answers };
+  const target = `${word(12)}ton Racer 912 GT5`;
+  const typo = target.replace('ton', 'tn');
+  const inputs = [typo, `${word(599)}tn`, `${word(300)}ton Racer 1200 GT6`, 'nothing like it', 'x 1 '.repeat(60)];
+  const t0 = performance.now();
+  for (let k = 0; k < 20; k++) for (const s of inputs) judge(r, s);
+  const ms = performance.now() - t0;
+  assert.ok(ms < 2000, `100 judgements over 600 answers took ${ms.toFixed(0)} ms`);
+  accepts(r, typo, target);
+});
