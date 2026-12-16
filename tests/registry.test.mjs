@@ -9,6 +9,15 @@ test('registry has one entry per group folder', () => {
   assert.equal(RECIPES.length, Object.values(RECIPES_BY_GROUP).reduce((n, a) => n + a.length, 0));
 });
 
+test('every group has >= 10 recipes, >= 3 easy, >= 4 mid and >= 3 deep', () => {
+  for (const [g, list] of Object.entries(RECIPES_BY_GROUP)) {
+    const n = { easy: 0, mid: 0, deep: 0 };
+    for (const r of list) n[r.difficulty] += 1;
+    assert.ok(list.length >= 10, `${g}: ${list.length} recipes`);
+    assert.ok(n.easy >= 3 && n.mid >= 4 && n.deep >= 3, `${g}: ${JSON.stringify(n)}`);
+  }
+});
+
 test('recipe ids are unique', () => {
   const ids = RECIPES.map((r) => r.id);
   assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.filter((x, i) => ids.indexOf(x) !== i)}`);

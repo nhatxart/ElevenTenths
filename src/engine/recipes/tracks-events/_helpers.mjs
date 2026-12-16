@@ -26,6 +26,10 @@ const SHORT = {
   'Circuit de Spa-Francorchamps': ['Spa'],
   'Watkins Glen International': ['Watkins Glen'],
   'Mount Panorama Circuit': ['Bathurst', 'Mount Panorama'],
+  'Tempelhof Airport Street Circuit': ['Tempelhof'],
+  'Autodrome de Linas-Montlhéry': ['Montlhéry', 'Linas-Montlhéry'],
+  'Zeltweg Air Base': ['Zeltweg'],
+  'Excel London': ['ExCeL'],
 };
 // Case-insensitive lookup: Wikidata labels and titles vary ("Detroit street circuit").
 const SHORT_LC = new Map(Object.entries(SHORT).map(([k, v]) => [k.toLowerCase(), v]));
@@ -62,10 +66,24 @@ export function gpAliases(name, { renamed = false } = {}) {
   return out;
 }
 
-// Jolpica circuit -> Wikipedia title. Two Jolpica links point at a section of another article:
-// Le Mans 1967 ran on the Bugatti Circuit, which has its own article (not the 24-hour Circuit de
-// la Sarthe), and the Las Vegas Strip circuit links into the Las Vegas Grand Prix article.
-const CIRCUIT_WIKI = { lemans: 'Bugatti Circuit', vegas: 'Las Vegas Strip Circuit' };
+// Jolpica circuit -> Wikipedia title. Some Jolpica links point at the wrong article:
+// - Le Mans 1967 ran on the Bugatti Circuit, which has its own article (not the 24-hour Circuit
+//   de la Sarthe).
+// - The two Las Vegas ids are crossed: `vegas` (2023 on, the Strip) links into the Las Vegas
+//   Grand Prix article, and `las_vegas` (1981-82, the Caesars Palace car park) links to the Strip
+//   circuit. The Caesars Palace circuit has no enwiki article of its own (Wikidata Q786639 has no
+//   enwiki sitelink, checked 2026-12-16); the Caesars Palace Grand Prix article covers it.
+const CIRCUIT_WIKI = { lemans: 'Bugatti Circuit', vegas: 'Las Vegas Strip Circuit', las_vegas: 'Caesars Palace Grand Prix' };
+const CIRCUIT_ALIASES = { las_vegas: ['Caesars Palace', 'Caesars Palace Circuit'] };
 export function jolpicaCircuitWiki(c, src) {
   return CIRCUIT_WIKI[c?.circuitId] ?? (c?.url ? src.wiki.titleFromUrl(c.url) : undefined);
+}
+export const jolpicaCircuitAliases = (c) => [...(CIRCUIT_ALIASES[c?.circuitId] ?? [])];
+
+// Category member title -> circuit answer: the title without a "(...)" suffix, plus short names.
+export function titleCircuit(title) {
+  const answer = title.replace(/ \([^)]*\)$/, '');
+  const aliases = [...(shortFor(title) ?? shortFor(answer) ?? [])];
+  if (norm(answer) !== answer) aliases.push(norm(answer));
+  return { answer, aliases, wiki: title };
 }

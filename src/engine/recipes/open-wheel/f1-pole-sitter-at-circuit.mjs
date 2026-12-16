@@ -19,8 +19,12 @@ export default {
   prompt: (p) => `Name a driver who took pole position at ${p.name} in an F1 Grand Prix (1994 onwards)`,
   explain: (p) => `Drivers who qualified first at ${p.name} in a World Championship race since 1994 (Jolpica qualifying results; the grid-1 starter fills races with no qualifying data).`,
   async resolve(p, src) {
-    const qual = (await jolpica(src, `circuits/${p.id}/qualifying/1`))?.RaceTable?.Races ?? [];
-    const grid = (await jolpica(src, `circuits/${p.id}/grid/1/results`))?.RaceTable?.Races ?? [];
+    const [q, g] = await Promise.all([
+      jolpica(src, `circuits/${p.id}/qualifying/1`),
+      jolpica(src, `circuits/${p.id}/grid/1/results`),
+    ]);
+    const qual = q?.RaceTable?.Races ?? [];
+    const grid = g?.RaceTable?.Races ?? [];
     const have = new Set(qual.map(key));
     const ds = [
       ...qual.map((r) => r.QualifyingResults?.[0]?.Driver),

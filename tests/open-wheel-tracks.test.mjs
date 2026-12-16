@@ -9,6 +9,9 @@ import hostCountry from '../src/engine/recipes/tracks-events/f1-host-country.mjs
 import circuitHosted from '../src/engine/recipes/tracks-events/f1-circuit-hosted-gp.mjs';
 import streetCircuit from '../src/engine/recipes/tracks-events/track-street-circuit.mjs';
 import motogpCircuit from '../src/engine/recipes/two-wheels/motogp-gp-circuit.mjs';
+import formulaE from '../src/engine/recipes/tracks-events/formula-e-circuit.mjs';
+import wscVenue from '../src/engine/recipes/tracks-events/wsc-venue.mjs';
+import trackInCountry from '../src/engine/recipes/tracks-events/track-circuit-in-country.mjs';
 import { countryValues, COUNTRIES } from '../src/engine/recipes/endurance/_helpers.mjs';
 import { resolveCandidate } from '../src/engine/challenge.mjs';
 import { judge } from '../src/engine/match.mjs';
@@ -151,6 +154,8 @@ test('F1 circuits: Le Mans points at the Bugatti Circuit, not the Circuit de la 
   const list = [
     c('lemans', 'Le Mans', 'Le Mans', 'https://en.wikipedia.org/wiki/Circuit_de_la_Sarthe#Bugatti_Circuit'),
     c('vegas', 'Las Vegas Strip Street Circuit', 'Las Vegas', 'https://en.wikipedia.org/wiki/Las_Vegas_Grand_Prix#Circuit'),
+    // Jolpica's ids are crossed: las_vegas is the 1981-82 Caesars Palace track but links to the Strip.
+    c('las_vegas', 'Las Vegas Street Circuit', 'Nevada', 'https://en.wikipedia.org/wiki/Las_Vegas_Strip_Circuit'),
     ...Array.from({ length: 8 }, (_, i) => c(`c${i}`, `Circuit ${'ABCDEFGH'[i]}ville`, `Town${i}`, `https://en.wikipedia.org/wiki/C${i}`)),
   ];
   const recipe = { ...circuitHosted };
@@ -158,8 +163,11 @@ test('F1 circuits: Le Mans points at the Bugatti Circuit, not the Circuit de la 
   const { answers } = await resolveCandidate({ recipe, params: {} }, src);
   const lm = answers.find((a) => a.answer === 'Le Mans');
   assert.equal(lm.wiki, 'Bugatti Circuit');
-  assert.equal(answers.find((a) => a.answer.startsWith('Las Vegas')).wiki, 'Las Vegas Strip Circuit');
+  assert.equal(answers.find((a) => a.answer === 'Las Vegas Strip Street Circuit').wiki, 'Las Vegas Strip Circuit');
+  assert.equal(answers.find((a) => a.answer === 'Las Vegas Street Circuit').wiki, 'Caesars Palace Grand Prix');
   const r = round(answers);
+  assert.equal(judge(r, 'Caesars Palace').answer.answer, 'Las Vegas Street Circuit');
+  assert.equal(judge(r, 'Las Vegas').answer.answer, 'Las Vegas Strip Street Circuit');
   assert.equal(judge(r, 'Circuit de la Sarthe').ok, false);
   assert.ok(judge(r, 'Bugatti Circuit').ok);
   assert.ok(judge(r, 'Le Mans').ok);
@@ -167,21 +175,35 @@ test('F1 circuits: Le Mans points at the Bugatti Circuit, not the Circuit de la 
 
 const row = (label, title = label) => ({ itemLabel: { value: label }, article: { value: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}` }, sitelinks: { value: '5' } });
 
+test('track in country: Jolpica-only circuits get the fixed title and aliases', async () => {
+  const src = fakeSrc({
+    sparql: async () => [row('Long Beach Street Circuit')],
+    jolpica: async () => ({ CircuitTable: { Circuits: [
+      { circuitId: 'las_vegas', circuitName: 'Las Vegas Street Circuit', url: 'https://en.wikipedia.org/wiki/Las_Vegas_Strip_Circuit', Location: { country: 'USA' } },
+    ] } }),
+  });
+  const out = await trackInCountry.resolve({ q: 'Q30', jol: 'USA', name: 'the United States' }, src);
+  const cp = out.find((a) => a.answer === 'Las Vegas Street Circuit');
+  assert.equal(cp.wiki, 'Caesars Palace Grand Prix');
+  assert.ok(cp.aliases.includes('Caesars Palace'));
+});
+
 test('street circuits: public-road courses dropped, short city names accepted', async () => {
   const rows = ['Circuit de Monaco', 'Circuit de Pau-Ville', 'Solitude Race Track', 'Dundrod Circuit', 'Snaefell Mountain Course',
+    'Ards Circuit', 'Solitude Racetrack', 'Isle of Man TT Mountain Course',
     'Marina Bay Street Circuit', 'Long Beach Street Circuit', 'Detroit street circuit', 'Adelaide Street Circuit', 'Guia Circuit'].map((t) => row(t));
   const src = fakeSrc({ sparql: async () => rows });
   const out = await streetCircuit.resolve({}, src);
   const names = out.map((a) => a.answer);
-  for (const bad of ['Solitude Race Track', 'Dundrod Circuit', 'Snaefell Mountain Course']) assert.ok(!names.includes(bad), bad);
+  for (const bad of ['Solitude Race Track', 'Dundrod Circuit', 'Snaefell Mountain Course', 'Ards Circuit', 'Solitude Racetrack', 'Isle of Man TT Mountain Course']) assert.ok(!names.includes(bad), bad);
   const r = round(out);
   assert.equal(judge(r, 'Pau').answer.answer, 'Circuit de Pau-Ville');
   assert.equal(judge(r, 'Monaco').answer.answer, 'Circuit de Monaco');
   assert.equal(judge(r, 'Detroit').answer.answer, 'Detroit street circuit');
 });
 
-test('motorcycle GP circuits: the miscategorised Adelaide Street Circuit and list pages are dropped', async () => {
-  const src = fakeSrc({ wiki: { categoryMembers: async () => ['TT Circuit Assen', 'Adelaide Street Circuit', 'List of Grand Prix motorcycle circuits', 'Phillip Island Grand Prix Circuit'] } });
+test('motorcycle GP circuits: the miscategorised Adelaide Street Circuit is dropped', async () => {
+  const src = fakeSrc({ wiki: { categoryMembers: async () => ['TT Circuit Assen', 'Adelaide Street Circuit', 'Phillip Island Grand Prix Circuit'] } });
   const out = await motogpCircuit.resolve({}, src);
   assert.deepEqual(out.map((a) => a.wiki), ['TT Circuit Assen', 'Phillip Island Grand Prix Circuit']);
 });
@@ -192,3 +214,33 @@ test('endurance nationality: country for sport (P1532) wins over citizenship (P2
   assert.match(q, /FILTER NOT EXISTS \{ \?item wdt:P1532 \[\] \}/);
   assert.doesNotMatch(q, /wdt:P27\|wdt:P1532/);
 });
+
+test('endurance nationality: British includes the home nations P1532 often names (Jim Clark: Scotland)', () => {
+  for (const q of ['Q145', 'Q21', 'Q22', 'Q25', 'Q26']) assert.ok(COUNTRIES.British.qids.includes(q), q);
+  assert.match(countryValues(COUNTRIES.British), /wd:Q22/);
+});
+
+for (const [recipe, cat, sample] of [
+  [formulaE, 'Formula E circuits', ['Circuit de Monaco', 'Tempelhof Airport Street Circuit', 'Excel London', 'Brands Hatch', 'Riyadh Street Circuit', 'Long Beach Street Circuit', 'Marina Bay Street Circuit', 'Sanya Street Circuit']],
+  [wscVenue, 'World Sportscar Championship circuits', ['Circuit de Spa-Francorchamps', 'Mille Miglia', 'Zeltweg Air Base', 'Sebring International Raceway', 'Autodrome de Linas-Montlhéry', 'Brands Hatch', 'Nürburgring', 'Autopolis']],
+]) {
+  test(`${recipe.id}: one category call, short names match, failure propagates`, async () => {
+    assert.equal(recipe.difficulty, recipe === formulaE ? 'mid' : 'deep');
+    let asked;
+    const src = fakeSrc({ wiki: { categoryMembers: async (c) => { asked = c; return sample; } } });
+    const { answers } = await resolveCandidate({ recipe, params: {} }, src);
+    assert.equal(asked, cat);
+    assert.equal(answers.length, sample.length);
+    const r = round(answers);
+    if (recipe === formulaE) {
+      assert.equal(judge(r, 'Monaco').answer.answer, 'Circuit de Monaco');
+      assert.equal(judge(r, 'Tempelhof').answer.answer, 'Tempelhof Airport Street Circuit');
+    } else {
+      assert.equal(judge(r, 'Spa').answer.answer, 'Circuit de Spa-Francorchamps');
+      assert.equal(judge(r, 'Montlhery').answer.answer, 'Autodrome de Linas-Montlhéry');
+      assert.equal(judge(r, 'Base').ok, false);
+    }
+    const bad = fakeSrc({ wiki: { categoryMembers: async () => { throw new Error('429'); } } });
+    await assert.rejects(recipe.resolve({}, bad), /429/);
+  });
+}

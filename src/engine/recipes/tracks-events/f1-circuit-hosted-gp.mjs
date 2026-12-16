@@ -1,7 +1,7 @@
 // Circuits that hosted a World Championship F1 Grand Prix (Jolpica circuits, 78 verified; one call).
 // A locality (e.g. "Monza") is added as an alias only when it is unique across the list and is a
 // city rather than a region.
-import { jolpicaCircuitWiki } from './_helpers.mjs';
+import { jolpicaCircuitWiki, jolpicaCircuitAliases } from './_helpers.mjs';
 
 const REGIONS = new Set(['Kent', 'Uttar Pradesh', 'Eastern Cape Province', 'Nevada', 'California', 'Ontario',
   'Quebec', 'Florida', 'New York State', 'Styria',
@@ -24,7 +24,7 @@ export default {
       const loc = c.Location?.locality;
       return {
         answer: c.circuitName,
-        aliases: loc && count.get(loc) === 1 && !REGIONS.has(loc) ? [loc] : [],
+        aliases: [...(loc && count.get(loc) === 1 && !REGIONS.has(loc) ? [loc] : []), ...jolpicaCircuitAliases(c)],
         wiki: jolpicaCircuitWiki(c, src),
       };
     });

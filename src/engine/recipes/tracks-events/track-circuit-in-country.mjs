@@ -5,7 +5,7 @@
 // UK ~51 (Snaefell Mountain Course and Tandragee 100 removed), Australia ~60, Canada ~56, Brazil ~25, France ~25, Italy ~22, Germany ~22, Japan ~21,
 // Spain ~20, Sweden ~17, Mexico ~13, USA ~350. Items with only a `mul` label (e.g. Thruxton Circuit) are
 // kept by using the Wikipedia article title.
-import { circuitRows, jolpicaCircuitWiki } from './_helpers.mjs';
+import { circuitRows, jolpicaCircuitWiki, jolpicaCircuitAliases } from './_helpers.mjs';
 // Isle of Man course (not in the UK) and a road race: not circuits in the UK.
 const NOT_UK = new Set(['Snaefell Mountain Course', 'Tandragee 100']);
 const COUNTRIES = [
@@ -45,7 +45,7 @@ export default {
     for (const c of mr?.CircuitTable?.Circuits ?? []) {
       const wiki = c.Location?.country === p.jol ? jolpicaCircuitWiki(c, src) : undefined;
       if (!wiki) continue;
-      if (!have.has(wiki)) { have.add(wiki); out.push({ answer: c.circuitName, wiki }); }
+      if (!have.has(wiki)) { have.add(wiki); out.push({ answer: c.circuitName, aliases: jolpicaCircuitAliases(c), wiki }); }
     }
     return out;
   },

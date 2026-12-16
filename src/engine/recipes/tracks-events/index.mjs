@@ -8,5 +8,8 @@ import trackCircuitInCountry from './track-circuit-in-country.mjs';
 import trackStreetCircuit from './track-street-circuit.mjs';
 import f1RedFlagRace from './f1-red-flag-race.mjs';
 import f1GrandPrixName from './f1-grand-prix-name.mjs';
+import formulaECircuit from './formula-e-circuit.mjs';
+import wscVenue from './wsc-venue.mjs';
 
-export default [f1MonacoWinner, f1PoleAtCircuit, f1CircuitHostedGp, f1HostCountry, trackCircuitInCountry, trackStreetCircuit, f1RedFlagRace, f1GrandPrixName];
+export default [f1MonacoWinner, f1PoleAtCircuit, f1CircuitHostedGp, f1HostCountry, trackCircuitInCountry, trackStreetCircuit, f1RedFlagRace, f1GrandPrixName,
+  formulaECircuit, wscVenue];

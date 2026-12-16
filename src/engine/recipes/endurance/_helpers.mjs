@@ -9,7 +9,8 @@ const ENWIKI = '<https://en.wikipedia.org/>';
 
 // Wikidata country items, including the historic states that drivers' P27 can point to.
 export const COUNTRIES = {
-  'British': { adj: 'British', qids: ['Q145', 'Q174193'] },
+  // England, Scotland, Wales, Northern Ireland: P1532 often names the home nation (Jim Clark: Scotland).
+  'British': { adj: 'British', qids: ['Q145', 'Q174193', 'Q21', 'Q22', 'Q25', 'Q26'] },
   'German': { adj: 'German', qids: ['Q183', 'Q43287'] },
   'French': { adj: 'French', qids: ['Q142'] },
   'Italian': { adj: 'Italian', qids: ['Q38', 'Q172579'] },
@@ -86,13 +87,13 @@ ${cats.map(catBlock).join('\n')}
 // German and French sets while both properties counted. Best-rank statements only (wdt:).
 // Several P1532 values with one outside the asked country (André Lotterer: Germany and Japan,
 // from his Japanese racing years) are settled by P27: the driver counts only where P27 agrees.
+// FILTER IN, not a VALUES join: with VALUES, WDQS may start from every item whose P27 is a
+// country in the list, which is slow for England or Scotland (18 s against 3 s, 2026-12-16).
 export const countryValues = (c) => {
-  const vals = c.qids.map((q) => `wd:${q}`).join(' ');
   const list = c.qids.map((q) => `wd:${q}`).join(', ');
-  return `VALUES ?country { ${vals} }
-  { ?item wdt:P1532 ?country. FILTER NOT EXISTS { ?item wdt:P1532 ?otherSport. FILTER(?otherSport NOT IN (${list})) } }
-  UNION { ?item wdt:P1532 ?country; wdt:P27 ?citizen. FILTER(?citizen IN (${list})) }
-  UNION { ?item wdt:P27 ?country. FILTER NOT EXISTS { ?item wdt:P1532 [] } }`;
+  return `{ ?item wdt:P1532 ?country. FILTER(?country IN (${list})) FILTER NOT EXISTS { ?item wdt:P1532 ?otherSport. FILTER(?otherSport NOT IN (${list})) } }
+  UNION { ?item wdt:P1532 ?country; wdt:P27 ?citizen. FILTER(?country IN (${list})) FILTER(?citizen IN (${list})) }
+  UNION { ?item wdt:P27 ?country. FILTER(?country IN (${list})) FILTER NOT EXISTS { ?item wdt:P1532 [] } }`;
 };
 export const pick = (names) => (rng) => COUNTRIES[rng.pick(names)];
 // Formula One driver: occupation P106, or a Formula 1 Fandom wiki page (P6262 "f1:...").
